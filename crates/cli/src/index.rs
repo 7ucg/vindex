@@ -18,6 +18,7 @@ use futures::stream::{FuturesUnordered, StreamExt};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use rusqlite::{params, Connection};
 use tokio::sync::Semaphore;
+use vindex_core::browser;
 use vindex_core::http;
 use vindex_core::model::{Episode, Hoster, Language, BASE, BASE_STO};
 use vindex_core::site::{self, filmo, serienstream};
@@ -133,8 +134,18 @@ struct ImportArgs {
 
 pub async fn run(args: IndexArgs) -> anyhow::Result<()> {
     match args.command {
-        IndexCommand::Build(a) => build(a).await,
-        IndexCommand::Resolve(a) => resolve(a).await,
+        // Build und Resolve gehen ins Netz: die Anti-Bot-Stufen (Impersonate, obscura)
+        // und ein Egress-Proxy aus der Umgebung prozessweit aktivieren. load() setzt
+        // set_impersonate/set_obscura_path selbst; ohne das bliebe Stufe 2/3 aus und
+        // serienstream scheiterte an der Cloudflare-Challenge.
+        IndexCommand::Build(a) => {
+            let _ = vindex_core::config::Settings::load();
+            build(a).await
+        }
+        IndexCommand::Resolve(a) => {
+            let _ = vindex_core::config::Settings::load();
+            resolve(a).await
+        }
         IndexCommand::Stats(a) => stats(a),
         IndexCommand::Export(a) => export(a),
         IndexCommand::Import(a) => import(a),
@@ -949,13 +960,27 @@ async fn follow_to_embed(
     match check_embed_url(final_url) {
         Ok(u) => Ok(u),
         Err(e) => {
-            // Blieb auf dem Portal (evtl. Cloudflare-Challenge) → ein Nachschlag über
-            // den TLS-Impersonate-Client. (Abgelaufene Tokens liefern dagegen 410 — die
-            // fängt für serienstream der Frisch-Holen-Pfad ab, s. resolve_serienstream_episode.)
-            match http::final_url_impersonate(portal_url, Some(referer)).await {
-                Ok(imp) => check_embed_url(imp).map_err(|_| e),
-                Err(_) => Err(e),
+            // Blieb auf dem Portal (evtl. Cloudflare-Challenge) → Stufe 2: ein Nachschlag
+            // über den TLS-Impersonate-Client. (Abgelaufene Tokens liefern dagegen 410 —
+            // die fängt für serienstream der Frisch-Holen-Pfad ab, s. resolve_serienstream_episode.)
+            if let Ok(imp) = http::final_url_impersonate(portal_url, Some(referer)).await {
+                if let Ok(u) = check_embed_url(imp) {
+                    return Ok(u);
+                }
             }
+            // Stufe 3 (opt-in, obscura): den Redirect im echten Browser folgen und die
+            // finale URL per location.href abgreifen — löst die JS-/Cloudflare-Interstitials,
+            // an denen reqwest und Impersonate scheitern (serienstreams `/r?t=…`), DNS
+            // erzwungen über 1.1.1.1. Pro Link ein Browser-Start: langsam, daher wirklich
+            // nur als letzter Ausweg, wenn Stufe 1+2 die Challenge nicht lösen.
+            if browser::obscura_enabled() {
+                if let Ok(fin) = browser::final_url(portal_url).await {
+                    if let Ok(u) = check_embed_url(fin) {
+                        return Ok(u);
+                    }
+                }
+            }
+            Err(e)
         }
     }
 }

@@ -86,11 +86,40 @@ fn is_http_url(url: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Holt die gerenderte Seite über obscura. DNS läuft über den lokalen 1.1.1.1-
-/// Resolver-Proxy. `Err`, wenn Stufe 3 aus ist, die URL kein http(s) ist, ein
-/// Egress-Proxy (`VINDEX_PROXY`) gesetzt ist (den Stufe 3 umgehen würde) oder
-/// obscura scheitert.
+/// Holt die gerenderte Seite über obscura (`--dump html`). DNS läuft über den
+/// lokalen 1.1.1.1-Resolver-Proxy. `Err`, wenn Stufe 3 aus ist, die URL kein
+/// http(s) ist, ein Egress-Proxy (`VINDEX_PROXY`) gesetzt ist (den Stufe 3 umgehen
+/// würde) oder obscura scheitert.
 pub async fn fetch_html(url: &str) -> Result<String> {
+    run_obscura_fetch(url, &["--dump", "html"]).await
+}
+
+/// Folgt *url* im echten Browser (HTTP-/JS-/Meta-Redirects, Cloudflare-Interstitial)
+/// und gibt die **finale URL** zurück — `location.href` nach `networkidle0`. Für
+/// Portal-Redirects (`/r?t=…`, `/redirect/N`), die der reqwest- und der Impersonate-
+/// Pfad an der Challenge verlieren. `Err` wie bei [`fetch_html`], zusätzlich wenn das
+/// Eval keine http(s)-URL liefert.
+pub async fn final_url(url: &str) -> Result<String> {
+    let out = run_obscura_fetch(
+        url,
+        &["--eval", "location.href", "--wait-until", "networkidle0"],
+    )
+    .await?;
+    // obscura gibt das Eval-Ergebnis auf stdout aus — evtl. mit Zeilenumbruch oder in
+    // Anführungszeichen. Trimmen, Quotes abstreifen, dann als http(s)-URL verifizieren.
+    let u = out.trim().trim_matches('"').trim();
+    if !is_http_url(u) {
+        return Err(Error::extract("obscura", "Eval lieferte keine http(s)-URL"));
+    }
+    Ok(u.to_string())
+}
+
+/// Gemeinsame obscura-Aufruf-Maschinerie: startet den lokalen 1.1.1.1-CONNECT-Proxy,
+/// ruft `obscura fetch <url> <extra…> --quiet --stealth --timeout <secs>` hinter dem
+/// Proxy auf und liefert obscuras stdout. *extra* sind die modus-spezifischen Flags
+/// (`--dump html` bzw. `--eval …`). `Err`, wenn Stufe 3 aus ist, die URL kein http(s)
+/// ist, ein Egress-Proxy (`VINDEX_PROXY`) gesetzt ist oder obscura scheitert.
+async fn run_obscura_fetch(url: &str, extra: &[&str]) -> Result<String> {
     let bin = obscura_path().ok_or_else(|| Error::extract("obscura", "Stufe 3 nicht aktiv"))?;
     if !is_http_url(url) {
         return Err(Error::extract("obscura", "URL ist nicht http/https"));
@@ -135,8 +164,7 @@ pub async fn fetch_html(url: &str) -> Result<String> {
         .env("no_proxy", "")
         .arg("fetch")
         .arg(url)
-        .arg("--dump")
-        .arg("html")
+        .args(extra)
         .arg("--quiet")
         .arg("--stealth")
         .arg("--timeout")
@@ -401,6 +429,28 @@ mod tests {
         assert!(ct_eq("gleich", "gleich"));
         assert!(!ct_eq("kurz", "länger"));
         assert!(!ct_eq("aaaa", "aaab"));
+    }
+
+    #[test]
+    fn final_url_eval_parsing() {
+        // So, wie final_url das obscura-stdout aufbereitet: trimmen, Quotes abstreifen,
+        // dann als http(s)-URL verifizieren.
+        let clean = |s: &str| {
+            let u = s.trim().trim_matches('"').trim();
+            is_http_url(u).then(|| u.to_string())
+        };
+        assert_eq!(
+            clean("https://voe.sx/e/abc123\n"),
+            Some("https://voe.sx/e/abc123".to_string())
+        );
+        assert_eq!(
+            clean("\"https://vidmoly.to/embed-x.html\""),
+            Some("https://vidmoly.to/embed-x.html".to_string())
+        );
+        // Challenge blieb auf dem Portal → weiterhin eine URL, aber die prüft der
+        // Aufrufer via check_embed_url; hier zählt nur: keine URL ⇒ None.
+        assert_eq!(clean("undefined"), None);
+        assert_eq!(clean(""), None);
     }
 
     #[test]
