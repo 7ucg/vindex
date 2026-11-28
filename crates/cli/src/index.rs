@@ -864,19 +864,27 @@ async fn resolve_portal(
     Ok(())
 }
 
-/// Prüft die finale URL eines Redirects: http(s) und nicht mehr auf einem Portal
-/// (sonst Cloudflare-Challenge statt echtem Hoster-Embed).
+/// Prüft die finale URL eines Redirects: https, keine Zugangsdaten, kein gesperrtes
+/// IP-Literal und nicht mehr auf einem Portal (sonst Challenge statt echtem Embed).
+///
+/// Stufe 1+2 erzwingen https und den SSRF-Filter schon über ihre Redirect-Policies
+/// (`safe_redirect_policy`/`wreq_safe_redirect`); Stufe 3 (obscura) liefert dagegen
+/// `location.href` ohne solche Policy — per JS frei setzbar —, darum gelten dieselben
+/// Prüfungen hier zentral für alle Stufen. Alle bestehenden Embeds sind https.
 fn check_embed_url(final_url: String) -> anyhow::Result<String> {
     // Strikt parsen (Fehler statt leerem Host bei Parse-Fehler) und userinfo ablehnen.
     let u = reqwest::Url::parse(&final_url)
         .map_err(|_| anyhow::anyhow!("Redirect-Ziel nicht parsebar"))?;
-    anyhow::ensure!(
-        matches!(u.scheme(), "http" | "https"),
-        "Redirect-Ziel ist kein http(s)"
-    );
+    anyhow::ensure!(u.scheme() == "https", "Redirect-Ziel ist kein https");
     anyhow::ensure!(
         u.username().is_empty() && u.password().is_none(),
         "Redirect-Ziel mit Zugangsdaten"
+    );
+    // SSRF: ein IP-Literal auf eine gesperrte/interne Adresse ablehnen (Metadaten-IP,
+    // Loopback, privates Netz). Hostnamen deckt beim späteren Abruf der DNS-Guard ab.
+    anyhow::ensure!(
+        !http::host_is_forbidden_ip_literal(&final_url),
+        "Redirect-Ziel zeigt auf eine gesperrte Adresse"
     );
     // Schluss-Punkt (FQDN) trimmen, sonst umginge „serienstream.to." den Vergleich.
     let host = u
@@ -1253,4 +1261,47 @@ fn import(args: ImportArgs) -> anyhow::Result<()> {
         eprintln!("[{portal}] {db} ({:.1} MB)", sz as f64 / 1_048_576.0);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_embed_url;
+
+    fn ok(u: &str) -> bool {
+        check_embed_url(u.to_string()).is_ok()
+    }
+
+    #[test]
+    fn embed_url_akzeptiert_echten_hoster() {
+        assert!(ok("https://voe.sx/e/abc123"));
+        assert!(ok("https://vidmoly.to/embed-xyz.html"));
+    }
+
+    #[test]
+    fn embed_url_lehnt_portal_ab() {
+        // Redirect blieb auf dem Portal (Challenge) — alle Mirror-Formen.
+        assert!(!ok("https://serienstream.to/serie/x/staffel-1/episode-1"));
+        assert!(!ok("https://aniworld.to/redirect/1"));
+        assert!(!ok("https://www.filmo.to/film/x"));
+        assert!(!ok("https://s.to/serie/y"));
+        assert!(!ok("https://sub.s.to/z"));
+        // Schluss-Punkt (FQDN) darf den Vergleich nicht umgehen.
+        assert!(!ok("https://serienstream.to./x"));
+    }
+
+    #[test]
+    fn embed_url_erzwingt_https_und_keine_zugangsdaten() {
+        assert!(!ok("http://voe.sx/e/abc"), "http muss abgelehnt werden");
+        assert!(!ok("ftp://voe.sx/e/abc"));
+        assert!(!ok("https://user:pass@voe.sx/e/abc"));
+        assert!(!ok("kein-url"));
+    }
+
+    #[test]
+    fn embed_url_lehnt_gesperrte_ip_ab() {
+        // SSRF: Stufe 3 (obscura/location.href) könnte per JS auf interne Ziele zeigen.
+        assert!(!ok("https://127.0.0.1/e/abc"));
+        assert!(!ok("https://169.254.169.254/latest/meta-data"));
+        assert!(!ok("https://[::1]/e/abc"));
+    }
 }

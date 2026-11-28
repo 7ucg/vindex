@@ -105,9 +105,16 @@ pub async fn final_url(url: &str) -> Result<String> {
         &["--eval", "location.href", "--wait-until", "networkidle0"],
     )
     .await?;
-    // obscura gibt das Eval-Ergebnis auf stdout aus — evtl. mit Zeilenumbruch oder in
-    // Anführungszeichen. Trimmen, Quotes abstreifen, dann als http(s)-URL verifizieren.
-    let u = out.trim().trim_matches('"').trim();
+    // obscura gibt das Eval-Ergebnis auf stdout aus — evtl. mit Rest-Banner/Logzeilen
+    // trotz --quiet. Die letzte nicht-leere Zeile nehmen, Quotes abstreifen, dann als
+    // http(s)-URL verifizieren (der Aufrufer prüft zusätzlich https + Host).
+    let line = out
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let u = line.trim_matches('"').trim();
     if !is_http_url(u) {
         return Err(Error::extract("obscura", "Eval lieferte keine http(s)-URL"));
     }
@@ -433,10 +440,16 @@ mod tests {
 
     #[test]
     fn final_url_eval_parsing() {
-        // So, wie final_url das obscura-stdout aufbereitet: trimmen, Quotes abstreifen,
-        // dann als http(s)-URL verifizieren.
+        // So, wie final_url das obscura-stdout aufbereitet: letzte nicht-leere Zeile,
+        // Quotes abstreifen, dann als http(s)-URL verifizieren.
         let clean = |s: &str| {
-            let u = s.trim().trim_matches('"').trim();
+            let line = s
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("");
+            let u = line.trim_matches('"').trim();
             is_http_url(u).then(|| u.to_string())
         };
         assert_eq!(
@@ -446,6 +459,11 @@ mod tests {
         assert_eq!(
             clean("\"https://vidmoly.to/embed-x.html\""),
             Some("https://vidmoly.to/embed-x.html".to_string())
+        );
+        // Rest-Logzeile vor der URL (trotz --quiet) → letzte Zeile zählt.
+        assert_eq!(
+            clean("[obscura] rendering...\nhttps://voe.sx/e/zz\n"),
+            Some("https://voe.sx/e/zz".to_string())
         );
         // Challenge blieb auf dem Portal → weiterhin eine URL, aber die prüft der
         // Aufrufer via check_embed_url; hier zählt nur: keine URL ⇒ None.
