@@ -1324,17 +1324,20 @@ fn bundled_tool(name: &str) -> Option<String> {
 /// und (auf Unix) weder die Datei noch ihr Verzeichnis group-/world-schreibbar sind —
 /// sonst könnte ein anderer Nutzer ein Binary unterschieben (Code-Execution).
 fn safe_tool_path(path: &std::path::Path) -> bool {
-    // Erst kanonisch auflösen (Symlinks + `..` entfernen), damit die Prüfung unten nicht
-    // über einen präparierten Pfad umgangen werden kann.
-    let Ok(real) = std::fs::canonicalize(path) else {
-        return false;
-    };
-    let Ok(meta) = std::fs::symlink_metadata(&real) else {
+    // Den UNTRUSTED Originalpfad selbst prüfen: kein Symlink, reguläre Datei. (Auf dem
+    // kanonischen Pfad wäre die Symlink-Prüfung wirkungslos, weil canonicalize schon aufgelöst
+    // hat.)
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
     if meta.file_type().is_symlink() || !meta.is_file() {
         return false;
     }
+    // Für den Eigentümer-/Rechte-Walk den kanonischen Pfad (reale Verzeichnisse, keine
+    // Symlink-Hops) auflösen.
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
