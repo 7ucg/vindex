@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>vindex</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0; min-height: 100dvh;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 18px; padding: 24px;
+        background: #0c0a16; color: #ece9f5;
+        font-family: system-ui, -apple-system, sans-serif;
+        text-align: center;
+      }
+      h1 { margin: 0; font-size: 28px; background: linear-gradient(90deg,#7c5cff,#b14cff,#ff4d9d); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      p { margin: 0; color: #a79fc4; }
+      button { margin-top: 8px; padding: 12px 20px; border: 0; border-radius: 12px; background: #7c5cff; color: #fff; font-size: 15px; }
+      #out { min-height: 1.4em; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>vindex</h1>
+    <p>Android — Phase 0</p>
+    <button id="btn">Kern antippen</button>
+    <div id="out"></div>
+    <script>
+      const out = document.getElementById("out");
+      document.getElementById("btn").addEventListener("click", async () => {
+        try {
+          const invoke = window.__TAURI__.core.invoke;
+          out.textContent = await invoke("greet", { name: "Baron" });
+        } catch (e) {
+          out.textContent = "Fehler: " + e;
+        }
+      });
+    </script>
+  </body>
+</html>

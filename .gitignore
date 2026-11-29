@@ -39,3 +39,6 @@ index/*.db-shm
 # Screenshot-Artefakte der UI-Prüfung (Playwright), nur im Repo-Wurzelverzeichnis.
 /.playwright-mcp/
 /vindex-*.png
+# Mobile-App (Android) Build-Artefakte
+crates/mobile/app/node_modules/
+crates/mobile/app/src-tauri/target/
