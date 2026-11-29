@@ -215,6 +215,7 @@ async function playEpisode(e, badge) {
       url: r.url,
       referer: r.referer,
       skips: skips && skips.length ? JSON.stringify(skips) : null,
+      episodeKey: e.url,
     });
     badge.textContent = "▶";
     setTimeout(() => (badge.textContent = label), 1500);

@@ -549,7 +549,12 @@ async fn download(
 /// `referer` wird, falls gesetzt, als Header mitgegeben. Launcht eine eigene Activity
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
 #[tauri::command]
-fn play(url: String, referer: Option<String>, skips: Option<String>) -> Result<(), String> {
+fn play(
+    url: String,
+    referer: Option<String>,
+    skips: Option<String>,
+    episode_key: Option<String>,
+) -> Result<(), String> {
     // Defense-in-Depth (play ist ein IPC-Command, auch wenn url/referer aus dem
     // eigenen Resolver kommen): fail-closed parsen und die NORMALISIERTE URL
     // weiterreichen, damit Android-`Uri`/Media3 sie nicht anders deuten als hier
@@ -592,6 +597,9 @@ fn play(url: String, referer: Option<String>, skips: Option<String>) -> Result<(
         }
         _ => None,
     };
+    // Weiterschauen-Schlüssel: nur als Prefs-Key genutzt, trotzdem begrenzt/sauber.
+    let episode_key = episode_key
+        .filter(|k| !k.is_empty() && k.len() <= 2048 && !k.chars().any(|c| c.is_control()));
     #[cfg(target_os = "android")]
     {
         use jni::objects::{JClass, JObject, JValue};
@@ -634,8 +642,13 @@ fn play(url: String, referer: Option<String>, skips: Option<String>) -> Result<(
                 Some(s) if !s.is_empty() => env.new_string(s)?.into(),
                 _ => JObject::null(),
             };
+            // Stabiler Schlüssel (Episoden-URL) fürs Weiterschauen (oder null).
+            let jkey: JObject = match episode_key.as_deref() {
+                Some(k) if !k.is_empty() => env.new_string(k)?.into(),
+                _ => JObject::null(),
+            };
             let sig = RuntimeMethodSignature::from_str(
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
             )?;
             env.call_static_method(
                 &class,
@@ -646,6 +659,7 @@ fn play(url: String, referer: Option<String>, skips: Option<String>) -> Result<(
                     JValue::Object(&jurl),
                     JValue::Object(&jref),
                     JValue::Object(&jskips),
+                    JValue::Object(&jkey),
                 ],
             )?;
             Ok(())
@@ -654,7 +668,7 @@ fn play(url: String, referer: Option<String>, skips: Option<String>) -> Result<(
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (url, referer, skips);
+        let _ = (url, referer, skips, episode_key);
         Err("Player nur auf Android".into())
     }
 }

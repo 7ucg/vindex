@@ -30,6 +30,7 @@ import org.json.JSONArray
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
+    private var episodeKey: String? = null
     private val ui = Handler(Looper.getMainLooper())
 
     // AniSkip-Intervalle in Millisekunden (start, end, "Intro"/"Outro").
@@ -52,6 +53,7 @@ class PlayerActivity : ComponentActivity() {
         val referer = intent.getStringExtra("referer")
             ?.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it.none { c -> c.isISOControl() } }
         parseSkips(intent.getStringExtra("skips"))
+        episodeKey = intent.getStringExtra("key")?.takeIf { it.isNotEmpty() }
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -94,10 +96,30 @@ class PlayerActivity : ComponentActivity() {
         playerView.player = p
         p.setMediaItem(MediaItem.fromUri(url))
         p.prepare()
+        // Weiterschauen: an die gemerkte Position springen (ab 10 s).
+        val resumeMs = episodeKey?.let { resumePrefs().getLong(it, 0L) } ?: 0L
+        if (resumeMs > 10_000) p.seekTo(resumeMs)
         p.playWhenReady = true
         player = p
 
         if (skips.isNotEmpty()) startSkipWatcher(skipBtn)
+    }
+
+    private fun resumePrefs() = getSharedPreferences("vindex_resume", MODE_PRIVATE)
+
+    // Position pro Folge merken; nahe Anfang/Ende verwerfen (kein sinnvoller Resume).
+    private fun saveResume() {
+        val pl = player ?: return
+        val key = episodeKey ?: return
+        val pos = pl.currentPosition
+        val dur = pl.duration
+        val ed = resumePrefs().edit()
+        if (pos > 10_000 && (dur <= 0 || pos < dur - 30_000)) {
+            ed.putLong(key, pos)
+        } else {
+            ed.remove(key)
+        }
+        ed.apply()
     }
 
     private fun parseSkips(json: String?) {
@@ -150,6 +172,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        saveResume()
         player?.playWhenReady = false
     }
 
@@ -165,12 +188,13 @@ class PlayerActivity : ComponentActivity() {
 /// und optionalen AniSkip-Intervallen (JSON-Array).
 object Player {
     @JvmStatic
-    fun launch(context: Context, url: String, referer: String?, skips: String?) {
+    fun launch(context: Context, url: String, referer: String?, skips: String?, episodeKey: String?) {
         val intent = Intent(context, PlayerActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra("url", url)
             if (!referer.isNullOrEmpty()) putExtra("referer", referer)
             if (!skips.isNullOrEmpty()) putExtra("skips", skips)
+            if (!episodeKey.isNullOrEmpty()) putExtra("key", episodeKey)
         }
         context.startActivity(intent)
     }
