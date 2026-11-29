@@ -50,6 +50,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.2" date="2026-11-29">
+      <description>
+        <p>Zeigt die eigene Version wieder korrekt an.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-11-29">
       <description>
         <p>Paket-Metadaten (Autor, Lizenz, Beschreibung) in den Software-Centern, gebündeltes
