@@ -818,6 +818,7 @@ export function Settings(): JSX.Element {
           <div style={{ display: "flex", gap: "8px" }}>
             <input
               class="cfg-input"
+              aria-label={t("settings.network.obscuraPath")}
               placeholder={t("settings.network.obscuraPlaceholder")}
               value={obscuraInput()}
               onInput={(e) => setObscuraInput(e.currentTarget.value)}
@@ -832,6 +833,7 @@ export function Settings(): JSX.Element {
           <div style={{ display: "flex", gap: "8px" }}>
             <input
               class="cfg-input"
+              aria-label={t("settings.network.proxy")}
               placeholder="http://host:port"
               value={proxyInput()}
               onInput={(e) => setProxyInput(e.currentTarget.value)}

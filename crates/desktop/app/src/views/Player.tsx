@@ -29,6 +29,13 @@ const SLEEP_OPTIONS = [15, 30, 60];
 // HLS. Dazu: Tastatur-Shortcuts, automatisch nächste Folge und Sleep-Timer.
 export function Player(props: { playback: Playback }): JSX.Element {
   let video: HTMLVideoElement | undefined;
+  let overlay: HTMLDivElement | undefined;
+  // Fokus beim Öffnen in den Player holen und beim Schließen zurückgeben (SR/Tastatur).
+  const openerFocus = (typeof document !== "undefined" ? document.activeElement : null) as
+    | HTMLElement
+    | null;
+  onMount(() => queueMicrotask(() => overlay?.focus()));
+  onCleanup(() => openerFocus?.focus?.());
   let hls: import("hls.js").default | undefined;
   // WebAudio-Graph für Lautstärke-Angleichung (einmal pro <video> aufgebaut).
   let audioCtx: AudioContext | undefined;
@@ -730,7 +737,16 @@ export function Player(props: { playback: Playback }): JSX.Element {
   });
 
   return (
-    <div class="player-overlay" classList={{ "cursor-hidden": !ui() }} onMouseMove={poke}>
+    <div
+      class="player-overlay"
+      ref={overlay}
+      role="dialog"
+      aria-modal="true"
+      aria-label={props.playback.title}
+      tabindex="-1"
+      classList={{ "cursor-hidden": !ui() }}
+      onMouseMove={poke}
+    >
       <div class="player-top" classList={{ "chrome-hidden": !ui() }}>
         <button class="chip" onClick={closePlayer}>
           ‹ {t("common.close")}
@@ -891,6 +907,7 @@ export function Player(props: { playback: Playback }): JSX.Element {
             <span class="sleep-label">{t("player.brightness")}</span>
             <input
               type="range"
+              aria-label={t("player.brightness")}
               min="0.3"
               max="1.8"
               step="0.05"
@@ -905,6 +922,7 @@ export function Player(props: { playback: Playback }): JSX.Element {
             <span class="sleep-label">{t("player.size")}</span>
             <input
               type="range"
+              aria-label={t("player.size")}
               min="16"
               max="48"
               step="1"
@@ -917,12 +935,14 @@ export function Player(props: { playback: Playback }): JSX.Element {
             <span class="sleep-label">{t("player.color")}</span>
             <input
               type="color"
+              aria-label={t("player.color")}
               value={subStyle().color}
               onInput={(e) => setSubStyle({ ...subStyle(), color: e.currentTarget.value })}
             />
             <span class="sleep-label">{t("player.bgOpacity")}</span>
             <input
               type="range"
+              aria-label={t("player.bgOpacity")}
               min="0"
               max="0.9"
               step="0.05"
@@ -936,6 +956,7 @@ export function Player(props: { playback: Playback }): JSX.Element {
             <span class="sleep-label">{t("player.position")}</span>
             <input
               type="range"
+              aria-label={t("player.position")}
               min="0"
               max="40"
               step="1"

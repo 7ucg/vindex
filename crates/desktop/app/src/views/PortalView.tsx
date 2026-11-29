@@ -10,6 +10,7 @@ import {
   type JSX,
 } from "solid-js";
 import { discover, seasons, episodes, startDownload, library, type SearchHit } from "../lib/api";
+import { onActivate } from "../lib/a11y";
 import { t } from "../lib/i18n";
 import { computeWindow } from "../lib/vgrid";
 import { sanitizeFilename } from "../lib/sanitize";
@@ -442,6 +443,7 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
             class="cfg-input"
             style={{ "max-width": "150px" }}
             value={genre()}
+            aria-label={t("portal.all_genres")}
             onChange={(e) => {
               setGenre(e.currentTarget.value);
               if (e.currentTarget.value) setYear(0);
@@ -456,6 +458,7 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
             class="cfg-input"
             style={{ "max-width": "110px" }}
             value={year() || ""}
+            aria-label={t("portal.all_years")}
             onChange={(e) => {
               const y = parseInt(e.currentTarget.value, 10) || 0;
               setYear(y);
@@ -504,6 +507,7 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
             <IconSearch />
             <input
               placeholder={t("portal.filter_ph")}
+              aria-label={t("portal.filter_ph")}
               value={filter()}
               onInput={(e) => setFilter(e.currentTarget.value)}
             />
@@ -553,7 +557,12 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
                       class="list-row"
                       classList={{ picked: picked().has(h.url) }}
                       title={h.url}
+                      role="button"
+                      tabindex="0"
+                      aria-label={h.title}
+                      aria-pressed={selectMode() ? picked().has(h.url) : undefined}
                       onClick={() => onCard(h)}
+                      onKeyDown={onActivate(() => onCard(h))}
                     >
                       <div class="list-thumb">
                         <Cover url={h.url} title={h.title} />
@@ -576,7 +585,12 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
                     class="card"
                     classList={{ picked: picked().has(h.url) }}
                     title={h.url}
+                    role="button"
+                    tabindex="0"
+                    aria-label={h.title}
+                    aria-pressed={selectMode() ? picked().has(h.url) : undefined}
                     onClick={() => onCard(h)}
+                    onKeyDown={onActivate(() => onCard(h))}
                   >
                     <div class="poster">
                       <Cover url={h.url} title={h.title} />

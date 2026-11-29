@@ -12,6 +12,7 @@ import { IconSearch, IconPlay } from "../lib/icons";
 import { t } from "../lib/i18n";
 import { openTitle, openPlayer, setView, PORTALS } from "../lib/store";
 import { Logo } from "../lib/Logo";
+import { onActivate } from "../lib/a11y";
 import { recentProgress, type Resume } from "../lib/progress";
 import { getTitleUrl } from "../lib/titlemap";
 import { watchlist } from "../lib/watchlist";
@@ -170,6 +171,7 @@ export function Home(): JSX.Element {
           <IconSearch />
           <input
             placeholder={t("home.searchPlaceholder")}
+            aria-label={t("home.searchPlaceholder")}
             value={keyword()}
             onInput={(e) => onInput(e.currentTarget.value)}
             onKeyDown={(e) => e.key === "Enter" && run()}
@@ -184,11 +186,19 @@ export function Home(): JSX.Element {
         <div class="grid">
           <For each={recent()}>
             {(it) => (
-              <div class="card" title={it.url} onClick={() => resume(it.url, it.r)}>
+              <div
+                class="card"
+                title={it.url}
+                role="button"
+                tabindex="0"
+                aria-label={it.r.title}
+                onClick={() => resume(it.url, it.r)}
+                onKeyDown={onActivate(() => resume(it.url, it.r))}
+              >
                 <div class="poster">
                   <Cover url={it.url} title={it.r.title} />
-                  <div class="play-ov">
-                    <button class="play-btn">
+                  <div class="play-ov" aria-hidden="true">
+                    <button class="play-btn" tabindex="-1">
                       <IconPlay />
                     </button>
                   </div>
@@ -219,11 +229,19 @@ export function Home(): JSX.Element {
         <div class="grid">
           <For each={nextEps()}>
             {(c) => (
-              <div class="card" title={c.epUrl} onClick={() => void playNext(c)}>
+              <div
+                class="card"
+                title={c.epUrl}
+                role="button"
+                tabindex="0"
+                aria-label={c.show}
+                onClick={() => void playNext(c)}
+                onKeyDown={onActivate(() => void playNext(c))}
+              >
                 <div class="poster">
                   <Cover url={c.titleUrl} title={c.show} />
-                  <div class="play-ov">
-                    <button class="play-btn">
+                  <div class="play-ov" aria-hidden="true">
+                    <button class="play-btn" tabindex="-1">
                       <IconPlay />
                     </button>
                   </div>
@@ -243,11 +261,19 @@ export function Home(): JSX.Element {
         <div class="grid">
           <For each={saved()}>
             {(it) => (
-              <div class="card" title={it.url} onClick={() => openTitle(it.title, it.url)}>
+              <div
+                class="card"
+                title={it.url}
+                role="button"
+                tabindex="0"
+                aria-label={it.title}
+                onClick={() => openTitle(it.title, it.url)}
+                onKeyDown={onActivate(() => openTitle(it.title, it.url))}
+              >
                 <div class="poster">
                   <Cover url={it.url} title={it.title} />
-                  <div class="play-ov">
-                    <button class="play-btn">
+                  <div class="play-ov" aria-hidden="true">
+                    <button class="play-btn" tabindex="-1">
                       <IconPlay />
                     </button>
                   </div>
@@ -280,11 +306,19 @@ export function Home(): JSX.Element {
               <div class="grid">
                 <For each={c.items}>
                   {(it) => (
-                    <div class="card" title={it.url} onClick={() => openTitle(it.title, it.url)}>
+                    <div
+                      class="card"
+                      title={it.url}
+                      role="button"
+                      tabindex="0"
+                      aria-label={it.title}
+                      onClick={() => openTitle(it.title, it.url)}
+                      onKeyDown={onActivate(() => openTitle(it.title, it.url))}
+                    >
                       <div class="poster">
                         <Cover url={it.url} title={it.title} />
-                        <div class="play-ov">
-                          <button class="play-btn">
+                        <div class="play-ov" aria-hidden="true">
+                          <button class="play-btn" tabindex="-1">
                             <IconPlay />
                           </button>
                         </div>
@@ -307,11 +341,19 @@ export function Home(): JSX.Element {
         <div class="grid">
           <For each={lib()}>
             {(f) => (
-              <div class="card" title={f.name} onClick={() => void playFile(f.name, f.name)}>
+              <div
+                class="card"
+                title={f.name}
+                role="button"
+                tabindex="0"
+                aria-label={f.name}
+                onClick={() => void playFile(f.name, f.name)}
+                onKeyDown={onActivate(() => void playFile(f.name, f.name))}
+              >
                 <div class="poster">
                   <div class="ph" />
-                  <div class="play-ov">
-                    <button class="play-btn">
+                  <div class="play-ov" aria-hidden="true">
+                    <button class="play-btn" tabindex="-1">
                       <IconPlay />
                     </button>
                   </div>
@@ -346,11 +388,19 @@ export function Home(): JSX.Element {
         <div class="grid">
           <For each={hits()}>
             {(h) => (
-              <div class="card" title={h.url} onClick={() => openTitle(h.title, h.url)}>
+              <div
+                class="card"
+                title={h.url}
+                role="button"
+                tabindex="0"
+                aria-label={h.title}
+                onClick={() => openTitle(h.title, h.url)}
+                onKeyDown={onActivate(() => openTitle(h.title, h.url))}
+              >
                 <div class="poster">
                   <Cover url={h.url} title={h.title} />
-                  <div class="play-ov">
-                    <button class="play-btn">
+                  <div class="play-ov" aria-hidden="true">
+                    <button class="play-btn" tabindex="-1">
                       <IconPlay />
                     </button>
                   </div>

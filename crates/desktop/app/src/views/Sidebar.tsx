@@ -40,6 +40,7 @@ function NavButton(props: { item: Item }): JSX.Element {
     <button
       class="nav"
       classList={{ active: view() === item.id }}
+      aria-current={view() === item.id ? "page" : undefined}
       onClick={() => go(item.id)}
     >
       {item.icon()}
@@ -80,6 +81,7 @@ export function Sidebar(): JSX.Element {
       <button
         class="nav"
         classList={{ active: view() === "settings" }}
+        aria-current={view() === "settings" ? "page" : undefined}
         onClick={() => go("settings")}
       >
         <IconSettings />

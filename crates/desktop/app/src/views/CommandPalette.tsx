@@ -3,6 +3,7 @@ import { IconSearch } from "../lib/icons";
 import { t } from "../lib/i18n";
 import { openTitle, paletteOpen, setPaletteOpen, type Portal } from "../lib/store";
 import { loadAll, filterHits, type PaletteHit } from "../lib/palette";
+import { trapFocus } from "../lib/a11y";
 
 const LABEL: Record<Portal, string> = {
   aniworld: "aniworld",
@@ -18,14 +19,25 @@ export function CommandPalette(): JSX.Element {
   const [loading, setLoading] = createSignal(false);
   const [active, setActive] = createSignal(0);
   let input: HTMLInputElement | undefined;
+  let panel: HTMLDivElement | undefined;
+  let prevFocus: HTMLElement | null = null;
+  let releaseTrap: (() => void) | undefined;
 
   const results = (): PaletteHit[] => filterHits(all(), query());
 
   const hide = () => setPaletteOpen(false);
 
-  // Beim Öffnen: zurücksetzen, Kataloge (einmalig) laden, Eingabe fokussieren.
+  // Beim Öffnen: Fokus merken, zurücksetzen, Kataloge (einmalig) laden, Eingabe
+  // fokussieren und den Fokus im Dialog halten. Beim Schließen Fokus zurückgeben.
   createEffect(() => {
-    if (!open()) return;
+    if (!open()) {
+      releaseTrap?.();
+      releaseTrap = undefined;
+      prevFocus?.focus?.();
+      prevFocus = null;
+      return;
+    }
+    prevFocus = document.activeElement as HTMLElement | null;
     setQuery("");
     setActive(0);
     if (all().length === 0 && !loading()) {
@@ -34,8 +46,12 @@ export function CommandPalette(): JSX.Element {
         .then(setAll)
         .finally(() => setLoading(false));
     }
-    queueMicrotask(() => input?.focus());
+    queueMicrotask(() => {
+      input?.focus();
+      if (panel) releaseTrap = trapFocus(panel);
+    });
   });
+  onCleanup(() => releaseTrap?.());
 
   const choose = (h: PaletteHit) => {
     hide();
@@ -81,11 +97,26 @@ export function CommandPalette(): JSX.Element {
   return (
     <Show when={open()}>
       <div class="cmdk-backdrop" onClick={hide}>
-        <div class="cmdk" onClick={(e) => e.stopPropagation()} onKeyDown={onPanelKey}>
+        <div
+          class="cmdk"
+          ref={panel}
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("palette.placeholder")}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={onPanelKey}
+        >
           <div class="cmdk-input">
             <IconSearch />
             <input
               ref={input}
+              role="combobox"
+              aria-expanded={results().length > 0}
+              aria-controls="cmdk-listbox"
+              aria-activedescendant={
+                results().length > 0 ? `cmdk-opt-${active()}` : undefined
+              }
+              aria-label={t("palette.placeholder")}
               placeholder={t("palette.placeholder")}
               value={query()}
               onInput={(e) => {
@@ -104,11 +135,14 @@ export function CommandPalette(): JSX.Element {
           <Show when={query().trim() === "" && !loading()}>
             <div class="cmdk-note">{t("palette.hint")}</div>
           </Show>
-          <div class="cmdk-list">
+          <div class="cmdk-list" id="cmdk-listbox" role="listbox">
             <For each={results()}>
               {(h, i) => (
                 <button
                   class="cmdk-item"
+                  id={`cmdk-opt-${i()}`}
+                  role="option"
+                  aria-selected={i() === active()}
                   classList={{ on: i() === active() }}
                   onMouseEnter={() => setActive(i())}
                   onClick={() => choose(h)}
