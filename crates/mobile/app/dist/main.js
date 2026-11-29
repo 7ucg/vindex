@@ -103,12 +103,64 @@ async function loadEpisodes(season, btn) {
       const et = document.createElement("div");
       et.className = "et";
       et.textContent = e.title || "";
-      row.append(n, et);
+      const dl = document.createElement("button");
+      dl.className = "dl";
+      dl.textContent = "⬇";
+      dl.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        downloadEpisode(e, dl);
+      });
+      row.append(n, et, dl);
       row.addEventListener("click", () => playEpisode(e.url, n));
       depsEl.append(row);
     }
   } catch (err) {
     depsEl.textContent = "Fehler: " + err;
+  }
+}
+
+// Ein globaler Listener aktualisiert den Button des gerade laufenden Downloads.
+let dlButton = null;
+window.__TAURI__.event.listen("download:progress", (e) => {
+  if (!dlButton) return;
+  const p = e.payload;
+  if (p.phase === "segment" && p.total > 0) {
+    dlButton.textContent = Math.floor((p.done / p.total) * 100) + "%";
+  } else if (p.phase === "resolving") {
+    dlButton.textContent = "…";
+  } else if (p.phase === "muxing") {
+    dlButton.textContent = "⏳";
+  }
+});
+
+// Download einer Folge (ganzer Kern-Pfad, Foreground-Service). Fortschritt am Button.
+let downloading = false;
+async function downloadEpisode(e, btn) {
+  if (downloading) return;
+  downloading = true;
+  dlButton = btn;
+  btn.classList.add("on");
+  btn.textContent = "…";
+  try {
+    await invoke("download", {
+      url: e.url,
+      title: dtitleEl.textContent || "video",
+      season: e.season,
+      episode: e.episode,
+      isFilm: e.season === 0,
+      lang: null,
+    });
+    btn.textContent = "✓";
+  } catch (err) {
+    btn.textContent = "✕";
+    ddescEl.textContent = "Download fehlgeschlagen: " + err;
+  } finally {
+    btn.classList.remove("on");
+    dlButton = null;
+    downloading = false;
+    setTimeout(() => {
+      if (btn.textContent === "✓" || btn.textContent === "✕") btn.textContent = "⬇";
+    }, 4000);
   }
 }
 
