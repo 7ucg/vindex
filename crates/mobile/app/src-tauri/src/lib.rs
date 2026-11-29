@@ -172,6 +172,102 @@ fn sanitize_name(s: &str) -> String {
     out.chars().take(120).collect()
 }
 
+/// Startet/aktualisiert den Download-Foreground-Service (`DownloadService.start`,
+/// hält den Prozess unter Doze wach + Notification). No-op bei Fehler. Android-only.
+#[cfg(target_os = "android")]
+fn fg_download_start(title: &str, text: &str, max: i32, progress: i32) {
+    use jni::objects::{JClass, JObject, JValue};
+    use jni::signature::RuntimeMethodSignature;
+    use jni::sys::jobject;
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let raw_ctx = ctx.context();
+    let _: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
+        let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
+        // Klasse über den App-ClassLoader (Native-Thread hat nur den System-Loader).
+        let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
+        let loader = env
+            .call_method(
+                &context,
+                jni::jni_str!("getClassLoader"),
+                gcl.method_signature(),
+                &[],
+            )?
+            .l()?;
+        let cname: JObject = env.new_string("to.vindex.mobile.DownloadService")?.into();
+        let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
+        let class_obj = env
+            .call_method(
+                &loader,
+                jni::jni_str!("loadClass"),
+                lc.method_signature(),
+                &[JValue::Object(&cname)],
+            )?
+            .l()?;
+        let class = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
+        let jtitle: JObject = env.new_string(title)?.into();
+        let jtext: JObject = env.new_string(text)?.into();
+        let sig = RuntimeMethodSignature::from_str(
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;II)V",
+        )?;
+        env.call_static_method(
+            &class,
+            jni::jni_str!("start"),
+            sig.method_signature(),
+            &[
+                JValue::Object(&context),
+                JValue::Object(&jtitle),
+                JValue::Object(&jtext),
+                JValue::Int(max),
+                JValue::Int(progress),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+/// Stoppt den Download-Foreground-Service (`DownloadService.stop`). Android-only.
+#[cfg(target_os = "android")]
+fn fg_download_stop() {
+    use jni::objects::{JClass, JObject, JValue};
+    use jni::signature::RuntimeMethodSignature;
+    use jni::sys::jobject;
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let raw_ctx = ctx.context();
+    let _: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
+        let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
+        let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
+        let loader = env
+            .call_method(
+                &context,
+                jni::jni_str!("getClassLoader"),
+                gcl.method_signature(),
+                &[],
+            )?
+            .l()?;
+        let cname: JObject = env.new_string("to.vindex.mobile.DownloadService")?.into();
+        let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
+        let class_obj = env
+            .call_method(
+                &loader,
+                jni::jni_str!("loadClass"),
+                lc.method_signature(),
+                &[JValue::Object(&cname)],
+            )?
+            .l()?;
+        let class = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
+        let sig = RuntimeMethodSignature::from_str("(Landroid/content/Context;)V")?;
+        env.call_static_method(
+            &class,
+            jni::jni_str!("stop"),
+            sig.method_signature(),
+            &[JValue::Object(&context)],
+        )?;
+        Ok(())
+    });
+}
+
 /// Lädt eine Episode/einen Film herunter (derselbe Kern-Pfad wie Desktop:
 /// resolve + nativer HLS, ffmpeg-frei). Zielordner vorerst app-privat (SAF folgt).
 /// Fortschritt geht als `download:progress`-Event ans Frontend. Gibt den Zielpfad zurück.
@@ -219,32 +315,65 @@ async fn download(
     vindex_desktop::with_language_fallback(&mut prefs);
 
     let app2 = app.clone();
+    // Notification nur bei Phasenwechsel bzw. ~alle 2 % aktualisieren (nicht pro Segment).
+    let last_step = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(-1));
+    let marker_fg = marker.clone();
     let sink: ProgressSink = std::sync::Arc::new(move |p: Progress| {
+        use std::sync::atomic::Ordering;
         let dto = match p {
-            Progress::Resolving => DlProgress {
-                phase: "resolving".into(),
-                done: 0,
-                total: 0,
-                bytes: 0,
-            },
-            Progress::Started { total_segments } => DlProgress {
-                phase: "started".into(),
-                done: 0,
-                total: total_segments.unwrap_or(0) as u64,
-                bytes: 0,
-            },
-            Progress::Segment { done, total, bytes } => DlProgress {
-                phase: "segment".into(),
-                done: done as u64,
-                total: total as u64,
-                bytes,
-            },
-            Progress::Muxing => DlProgress {
-                phase: "muxing".into(),
-                done: 0,
-                total: 0,
-                bytes: 0,
-            },
+            Progress::Resolving => {
+                #[cfg(target_os = "android")]
+                fg_download_start(&marker_fg, "Wird aufgelöst …", 0, 0);
+                DlProgress {
+                    phase: "resolving".into(),
+                    done: 0,
+                    total: 0,
+                    bytes: 0,
+                }
+            }
+            Progress::Started { total_segments } => {
+                #[cfg(target_os = "android")]
+                fg_download_start(&marker_fg, "Lädt …", total_segments.unwrap_or(0) as i32, 0);
+                DlProgress {
+                    phase: "started".into(),
+                    done: 0,
+                    total: total_segments.unwrap_or(0) as u64,
+                    bytes: 0,
+                }
+            }
+            Progress::Segment { done, total, bytes } => {
+                // Notification drosseln: nur bei neuem 2-%-Schritt (oder letztem Segment).
+                let step = if total > 0 {
+                    (done * 50 / total) as i64
+                } else {
+                    -1
+                };
+                if step != last_step.swap(step, Ordering::Relaxed) || done == total {
+                    #[cfg(target_os = "android")]
+                    fg_download_start(
+                        &marker_fg,
+                        &format!("Lädt … {done}/{total}"),
+                        total as i32,
+                        done as i32,
+                    );
+                }
+                DlProgress {
+                    phase: "segment".into(),
+                    done: done as u64,
+                    total: total as u64,
+                    bytes,
+                }
+            }
+            Progress::Muxing => {
+                #[cfg(target_os = "android")]
+                fg_download_start(&marker_fg, "Finalisiere …", 0, 0);
+                DlProgress {
+                    phase: "muxing".into(),
+                    done: 0,
+                    total: 0,
+                    bytes: 0,
+                }
+            }
             Progress::Finished => DlProgress {
                 phase: "finished".into(),
                 done: 0,
@@ -255,10 +384,15 @@ async fn download(
         let _ = app2.emit("download:progress", dto);
     });
 
-    let path = backend
+    // Foreground-Service sofort anwerfen (hält den Prozess wach), nach dem Lauf stoppen.
+    #[cfg(target_os = "android")]
+    fg_download_start(&marker, "Wird vorbereitet …", 0, 0);
+    let result = backend
         .download_with_progress(&url, &prefs, None, Some(&sink))
-        .await
-        .map_err(|e| e.to_string())?;
+        .await;
+    #[cfg(target_os = "android")]
+    fg_download_stop();
+    let path = result.map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
 
