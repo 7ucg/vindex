@@ -151,19 +151,14 @@ async fn resolve(
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
 #[tauri::command]
 fn play(url: String, referer: Option<String>) -> Result<(), String> {
-    // Defense-in-Depth: nur http(s), kein IP-Literal auf eine gesperrte/interne
-    // Adresse, und ein sauberer Referer (http(s), keine Header-Injection-Zeichen) —
-    // obwohl url/referer aus dem eigenen Resolver kommen, ist play ein IPC-Command.
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("Stream-URL muss http(s) sein".into());
-    }
-    if vindex_desktop::core::http::host_is_forbidden_ip_literal(&url) {
-        return Err("Stream-URL zeigt auf eine gesperrte Adresse".into());
-    }
+    // Defense-in-Depth (play ist ein IPC-Command, auch wenn url/referer aus dem
+    // eigenen Resolver kommen): fail-closed geparst, nur http(s), kein userinfo,
+    // kein interner Host/IP. Referer zusätzlich ohne Steuerzeichen (Header-Injection).
+    vindex_desktop::core::http::validate_external_url(&url)
+        .map_err(|e| format!("Stream-URL: {e}"))?;
     if let Some(r) = referer.as_deref().filter(|r| !r.is_empty()) {
-        if !(r.starts_with("https://") || r.starts_with("http://")) {
-            return Err("Referer muss http(s) sein".into());
-        }
+        vindex_desktop::core::http::validate_external_url(r)
+            .map_err(|e| format!("Referer: {e}"))?;
         if r.chars().any(|c| c.is_control()) {
             return Err("Referer enthält unzulässige Zeichen".into());
         }

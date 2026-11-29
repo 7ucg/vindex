@@ -345,6 +345,41 @@ pub fn host_is_forbidden_ip_literal(url: &str) -> bool {
     }
 }
 
+/// Eingangs-Härtung für eine extern abzurufende URL (Player/Download): **fail-closed**
+/// geparst statt per `starts_with` (kein Parser-Differential), nur `http`/`https`,
+/// kein `userinfo`, kein offensichtlich interner Host (`localhost`, `*.localhost`,
+/// `*.local`, `*.internal`) und ein IP-Literal darf nicht auf eine gesperrte Adresse
+/// zeigen. Keinen DNS-Lookup — der endgültige Connect der Portale läuft über den
+/// 1.1.1.1-Resolver mit [`is_forbidden_ip`]; dies hier fängt offensichtlich interne
+/// Ziele schon am Command-Eingang ab.
+pub fn validate_external_url(url: &str) -> Result<(), String> {
+    let u = reqwest::Url::parse(url).map_err(|_| "URL nicht parsebar".to_string())?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return Err("nur http/https erlaubt".into());
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err("URL mit userinfo nicht erlaubt".into());
+    }
+    let host = u.host_str().ok_or_else(|| "URL ohne Host".to_string())?;
+    let lower = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".internal")
+    {
+        return Err("interner Host nicht erlaubt".into());
+    }
+    if let Ok(ip) = lower.parse::<std::net::IpAddr>() {
+        if is_forbidden_ip(ip) {
+            return Err("Ziel-IP gesperrt".into());
+        }
+    }
+    Ok(())
+}
+
 /// True für IP-Ziele, auf die ein Redirect nicht zeigen darf (loopback, privat,
 /// link-local, unspecified, CGNAT, unique-local u. a.). IPv6 wird vor der Prüfung
 /// auf eingebettete IPv4 normalisiert (mapped, 6to4, NAT64), damit die Sperre
