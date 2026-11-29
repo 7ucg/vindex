@@ -21,13 +21,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: flatpak + flatpak-builder + GNOME-Runtime
+      - name: flatpak + offizieller Builder
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo apt-get install -y flatpak
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y flathub org.gnome.Platform//47 org.gnome.Sdk//47
+          # Aktueller Builder als Flatpak (bringt appstreamcli compose mit) — der apt-Builder
+          # ruft das veraltete appstream-compose auf und schlägt fehl.
+          flatpak install --user -y flathub org.flatpak.Builder
 
       - name: .deb aus dem Release holen
         env:
@@ -37,8 +39,13 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unerwartete Tag-Form: $TAG"; exit 1; }
-          gh release download "$TAG" --repo "$REPO" --pattern '*_amd64.deb' --output crates/desktop/app/flatpak/vindex.deb
-          ls -la crates/desktop/app/flatpak/
+          mkdir -p dl
+          gh release download "$TAG" --repo "$REPO" --pattern '*_amd64.deb' --dir dl
+          # Genau ein Treffer erwartet — sonst würde ein unerwartetes Artefakt verpackt.
+          n=$(find dl -maxdepth 1 -name '*.deb' | wc -l)
+          [ "$n" -eq 1 ] || { echo "erwartete genau 1 .deb, gefunden: $n"; exit 1; }
+          cp dl/*.deb crates/desktop/app/flatpak/vindex.deb
+          sha256sum crates/desktop/app/flatpak/vindex.deb
 
       - name: Flatpak bauen + bündeln
         env:
@@ -46,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           cd crates/desktop/app/flatpak
-          flatpak-builder --user --force-clean --repo=repo build-dir to.vindex.desktop.yml
+          flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean --repo=repo build-dir to.vindex.desktop.yml
           flatpak build-bundle repo "vindex-${TAG}-x86_64.flatpak" to.vindex.desktop --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
           ls -la *.flatpak
 
