@@ -21,7 +21,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ContentDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -91,10 +92,15 @@ class PlayerActivity : ComponentActivity() {
         if (!referer.isNullOrEmpty()) {
             http.setDefaultRequestProperties(mapOf("Referer" to referer))
         }
+        // Schema-genau statt DefaultDataSource (der auch file:/asset:/resource: läse):
+        // lokale Downloads -> nur ContentDataSource, Streams -> nur HTTP.
+        val dataSourceFactory: DataSource.Factory = if (url.startsWith("content://")) {
+            DataSource.Factory { ContentDataSource(this) }
+        } else {
+            http
+        }
         val p = ExoPlayer.Builder(this)
-            // DefaultDataSource behandelt content:// (lokale Downloads) nativ und
-            // faellt fuer http(s) auf den DataSource mit Referer zurueck.
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
         playerView.player = p
         p.setMediaItem(MediaItem.fromUri(url))

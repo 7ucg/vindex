@@ -614,10 +614,26 @@ fn play(
     // eigenen Resolver kommen): fail-closed parsen und die NORMALISIERTE URL
     // weiterreichen, damit Android-`Uri`/Media3 sie nicht anders deuten als hier
     // geprüft. http(s), kein userinfo, kein interner Host/IP, keine Steuerzeichen.
-    // Streams: http(s), fail-closed validiert + normalisiert. Lokale Downloads:
-    // nur content://media/ (eigener MediaStore), keine URL-Normalisierung.
+    // Streams: http(s), fail-closed validiert + normalisiert. Lokale Downloads: nur
+    // eine MediaStore-Video-URI strikt der Form content://media/<vol>/video/media/<id>
+    // (kein anderer Provider/Pfad/Schema), keine URL-Normalisierung.
     let url = if url.starts_with("content://media/") {
-        if url.len() > 2048 || url.chars().any(|c| c.is_control()) {
+        let ok = url.len() <= 2048 && !url.chars().any(|c| c.is_control()) && {
+            let rest = &url["content://media/".len()..];
+            let mut p = rest.split('/');
+            let vol = p.next().unwrap_or("");
+            let a = p.next().unwrap_or("");
+            let b = p.next().unwrap_or("");
+            let id = p.next().unwrap_or("");
+            !vol.is_empty()
+                && vol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && a == "video"
+                && b == "media"
+                && !id.is_empty()
+                && id.chars().all(|c| c.is_ascii_digit())
+                && p.next().is_none()
+        };
+        if !ok {
             return Err("ungültige content-URI".into());
         }
         url
