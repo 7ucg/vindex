@@ -1,15 +1,19 @@
 package to.vindex.mobile
 
 // Wiedergabe über Media3/ExoPlayer: spielt die vom Rust-Kern aufgelöste Stream-URL
-// (HLS oder MP4). Der optionale Referer-Header kommt als Intent-Extra mit. Die
-// Stream-CDNs lösen per System-DNS auf, daher kein 1.1.1.1-Proxy nötig (nur die
-// Portale selbst sind geblockt — die berührt der Player nicht mehr).
+// (HLS oder MP4). Optionaler Referer-Header + AniSkip-Intervalle (Intro/Outro) kommen
+// als Intent-Extra. Die Stream-CDNs lösen per System-DNS auf, daher kein Proxy noetig.
 
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
@@ -21,18 +25,23 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import org.json.JSONArray
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
+    private val ui = Handler(Looper.getMainLooper())
+
+    // AniSkip-Intervalle in Millisekunden (start, end, "Intro"/"Outro").
+    private data class Skip(val startMs: Long, val endMs: Long, val label: String)
+
+    private val skips = mutableListOf<Skip>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val url = intent.getStringExtra("url")
-        // Nur http(s) abspielen — nie file:/content:/asset: (Local-File-Leak) — und
-        // keine Steuerzeichen (abweichende Uri-Interpretation / Injection).
         if (url.isNullOrEmpty() ||
             !(url.startsWith("https://") || url.startsWith("http://")) ||
             url.any { it.isISOControl() }
@@ -40,11 +49,10 @@ class PlayerActivity : ComponentActivity() {
             finish()
             return
         }
-        // Referer defensiv saeubern: keine Steuerzeichen (Header-Injection), nur http(s).
         val referer = intent.getStringExtra("referer")
             ?.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it.none { c -> c.isISOControl() } }
+        parseSkips(intent.getStringExtra("skips"))
 
-        // Immersive: System-Bars ausblenden, per Wisch wieder einblendbar.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -52,12 +60,24 @@ class PlayerActivity : ComponentActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        val view = PlayerView(this)
-        view.layoutParams = ViewGroup.LayoutParams(
+        val root = FrameLayout(this)
+        val playerView = PlayerView(this)
+        playerView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
-        setContentView(view)
+        root.addView(playerView)
+
+        val skipBtn = Button(this)
+        skipBtn.visibility = Button.GONE
+        val lp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+        )
+        lp.gravity = Gravity.BOTTOM or Gravity.END
+        lp.setMargins(0, 0, dp(24), dp(96))
+        root.addView(skipBtn, lp)
+        setContentView(root)
 
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Android) ExoPlayer")
@@ -68,12 +88,57 @@ class PlayerActivity : ComponentActivity() {
         val p = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
             .build()
-        view.player = p
+        playerView.player = p
         p.setMediaItem(MediaItem.fromUri(url))
         p.prepare()
         p.playWhenReady = true
         player = p
+
+        if (skips.isNotEmpty()) startSkipWatcher(skipBtn)
     }
+
+    private fun parseSkips(json: String?) {
+        if (json.isNullOrEmpty()) return
+        try {
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val start = (o.optDouble("start", 0.0) * 1000).toLong()
+                val end = (o.optDouble("end", 0.0) * 1000).toLong()
+                if (end <= start) continue
+                val label = if (o.optString("kind") == "ed") "Outro überspringen" else "Intro überspringen"
+                skips.add(Skip(start, end, label))
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    // Prüft ~2x/s, ob die Position in einem Skip-Intervall liegt, und zeigt dann den
+    // Button; Tipp springt ans Intervall-Ende.
+    private fun startSkipWatcher(btn: Button) {
+        val tick = object : Runnable {
+            override fun run() {
+                val pl = player
+                if (pl != null) {
+                    val pos = pl.currentPosition
+                    val active = skips.firstOrNull { pos in it.startMs until it.endMs }
+                    if (active != null) {
+                        if (btn.visibility != Button.VISIBLE) {
+                            btn.text = active.label
+                            btn.visibility = Button.VISIBLE
+                        }
+                        btn.setOnClickListener { pl.seekTo(active.endMs) }
+                    } else if (btn.visibility == Button.VISIBLE) {
+                        btn.visibility = Button.GONE
+                    }
+                }
+                ui.postDelayed(this, 500)
+            }
+        }
+        ui.postDelayed(tick, 500)
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     override fun onStop() {
         super.onStop()
@@ -82,19 +147,22 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        ui.removeCallbacksAndMessages(null)
         player?.release()
         player = null
     }
 }
 
-/// Startet die [PlayerActivity] vom Rust-Kern aus (über JNI) mit Stream-URL + Referer.
+/// Startet die [PlayerActivity] vom Rust-Kern aus (über JNI) mit Stream-URL, Referer
+/// und optionalen AniSkip-Intervallen (JSON-Array).
 object Player {
     @JvmStatic
-    fun launch(context: Context, url: String, referer: String?) {
+    fun launch(context: Context, url: String, referer: String?, skips: String?) {
         val intent = Intent(context, PlayerActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra("url", url)
             if (!referer.isNullOrEmpty()) putExtra("referer", referer)
+            if (!skips.isNullOrEmpty()) putExtra("skips", skips)
         }
         context.startActivity(intent)
     }

@@ -40,7 +40,7 @@ async function loadCover(card, url) {
       uri = await invoke("cover", { url });
       coverCache.set(url, uri);
     }
-    if (uri) {
+    if (uri && uri.startsWith("data:image/")) {
       card.style.backgroundImage = `url("${uri}")`;
       card.classList.add("has-cover");
     }
@@ -144,7 +144,7 @@ async function loadEpisodes(season, btn) {
         downloadEpisode(e, dl);
       });
       row.append(n, et, dl);
-      row.addEventListener("click", () => playEpisode(e.url, n));
+      row.addEventListener("click", () => playEpisode(e, n));
       depsEl.append(row);
     }
   } catch (err) {
@@ -200,14 +200,22 @@ async function downloadEpisode(e, btn) {
 // Tap auf eine Folge: Stream auflösen (Hoster-Resolver, inkl. Stufe 3) und im
 // Media3-Player starten. Der Zustand wird am Nummern-Badge der Zeile angezeigt.
 let playing = false;
-async function playEpisode(url, badge) {
+async function playEpisode(e, badge) {
   if (playing) return;
   playing = true;
   const label = badge.textContent;
   badge.textContent = "…";
   try {
-    const r = await invoke("resolve", { url });
-    await invoke("play", { url: r.url, referer: r.referer });
+    // Stream auflösen und AniSkip parallel (AniSkip darf nicht blockieren/scheitern).
+    const [r, skips] = await Promise.all([
+      invoke("resolve", { url: e.url }),
+      invoke("aniskip", { url: e.url, season: e.season, episode: e.episode }).catch(() => []),
+    ]);
+    await invoke("play", {
+      url: r.url,
+      referer: r.referer,
+      skips: skips && skips.length ? JSON.stringify(skips) : null,
+    });
     badge.textContent = "▶";
     setTimeout(() => (badge.textContent = label), 1500);
   } catch (err) {

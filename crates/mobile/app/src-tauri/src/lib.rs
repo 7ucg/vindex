@@ -115,25 +115,78 @@ async fn cover(url: String, backend: tauri::State<'_, Backend>) -> Result<Option
     if vindex_desktop::core::http::validate_external_url(&poster).is_err() {
         return Ok(None);
     }
+    const CAP: usize = 3_000_000;
     let client = vindex_desktop::core::http::client().map_err(|e| e.to_string())?;
-    let resp = match client.get(&poster).send().await {
+    let mut resp = match client.get(&poster).send().await {
         Ok(r) if r.status().is_success() => r,
         _ => return Ok(None),
     };
-    let ct = resp
+    // MIME nie aus der Remote-Response echoen (CSS-/data:-Injektion), sondern auf
+    // exakte Literale mappen.
+    let ct = match resp
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
-        .filter(|c| c.starts_with("image/"))
-        .unwrap_or("image/jpeg")
-        .to_string();
-    let bytes = match resp.bytes().await {
-        Ok(b) if !b.is_empty() && b.len() <= 3_000_000 => b,
-        _ => return Ok(None),
+    {
+        Some(c) if c.starts_with("image/png") => "image/png",
+        Some(c) if c.starts_with("image/webp") => "image/webp",
+        Some(c) if c.starts_with("image/gif") => "image/gif",
+        _ => "image/jpeg",
     };
+    if resp.content_length().is_some_and(|l| l > CAP as u64) {
+        return Ok(None);
+    }
+    // Gestreamt mit Early-Abort — nicht erst den ganzen Body puffern.
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                if buf.len() + chunk.len() > CAP {
+                    return Ok(None);
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return Ok(None),
+        }
+    }
+    if buf.is_empty() {
+        return Ok(None);
+    }
     use base64::Engine as _;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
     Ok(Some(format!("data:{ct};base64,{b64}")))
+}
+
+/// AniSkip-Intervall (Intro/Outro) fürs Frontend/Player.
+#[derive(Serialize)]
+struct SkipDto {
+    start: f64,
+    end: f64,
+    kind: String,
+}
+
+/// AniSkip-Intervalle (Intro/Outro) für eine Episode — über Jikan/MAL aufgelöst.
+/// Leere Liste, wenn nichts gefunden wird (oder Jikan nicht erreichbar ist).
+#[tauri::command]
+async fn aniskip(
+    url: String,
+    season: u32,
+    episode: u32,
+    backend: tauri::State<'_, Backend>,
+) -> Result<Vec<SkipDto>, String> {
+    let skips = backend
+        .aniskip(&url, season, episode)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(skips
+        .into_iter()
+        .map(|s| SkipDto {
+            start: s.start,
+            end: s.end,
+            kind: s.kind,
+        })
+        .collect())
 }
 
 /// Aufgelöster Stream (für Player/Download).
@@ -496,7 +549,7 @@ async fn download(
 /// `referer` wird, falls gesetzt, als Header mitgegeben. Launcht eine eigene Activity
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
 #[tauri::command]
-fn play(url: String, referer: Option<String>) -> Result<(), String> {
+fn play(url: String, referer: Option<String>, skips: Option<String>) -> Result<(), String> {
     // Defense-in-Depth (play ist ein IPC-Command, auch wenn url/referer aus dem
     // eigenen Resolver kommen): fail-closed parsen und die NORMALISIERTE URL
     // weiterreichen, damit Android-`Uri`/Media3 sie nicht anders deuten als hier
@@ -547,8 +600,13 @@ fn play(url: String, referer: Option<String>) -> Result<(), String> {
                 Some(r) if !r.is_empty() => env.new_string(r)?.into(),
                 _ => JObject::null(),
             };
+            // AniSkip-Intervalle als JSON-String (oder null) durchreichen.
+            let jskips: JObject = match skips.as_deref() {
+                Some(s) if !s.is_empty() => env.new_string(s)?.into(),
+                _ => JObject::null(),
+            };
             let sig = RuntimeMethodSignature::from_str(
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
             )?;
             env.call_static_method(
                 &class,
@@ -558,6 +616,7 @@ fn play(url: String, referer: Option<String>) -> Result<(), String> {
                     JValue::Object(&context),
                     JValue::Object(&jurl),
                     JValue::Object(&jref),
+                    JValue::Object(&jskips),
                 ],
             )?;
             Ok(())
@@ -566,7 +625,7 @@ fn play(url: String, referer: Option<String>) -> Result<(), String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (url, referer);
+        let _ = (url, referer, skips);
         Err("Player nur auf Android".into())
     }
 }
@@ -813,8 +872,8 @@ pub fn run() {
     tauri::Builder::default()
         .manage(backend)
         .invoke_handler(tauri::generate_handler![
-            core_probe, catalog, search, seasons, episodes, title_meta, cover, resolve, play,
-            download
+            core_probe, catalog, search, seasons, episodes, title_meta, cover, resolve, aniskip,
+            play, download
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");
