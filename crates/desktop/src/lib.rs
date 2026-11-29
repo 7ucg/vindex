@@ -215,7 +215,8 @@ impl Backend {
             }
             "serienstream" => {
                 let entries =
-                    site::serienstream::fetch_catalog(&self.client(), core::model::BASE_STO).await?;
+                    site::serienstream::fetch_catalog(&self.client(), core::model::BASE_STO)
+                        .await?;
                 Ok(entries
                     .into_iter()
                     .map(|e| SearchHit {
@@ -272,12 +273,21 @@ impl Backend {
         genre: Option<&str>,
         year: Option<u32>,
         language: Option<&str>,
+        status: Option<&str>,
         sort: Option<&str>,
     ) -> Result<(Vec<SearchHit>, bool)> {
+        // Status streng prüfen (nur die zwei abgeleiteten Werte); alles andere raus.
+        let status = match status {
+            Some(s) if matches!(s, "ongoing" | "completed") => Some(s),
+            Some(s) if s.is_empty() => None,
+            Some(_) => return Err(core::error::Error::Parse("ungültiger Status".into())),
+            None => None,
+        };
         // Echte Umsortierung? Nur year/newest/za ordnen den Katalog um; None/leer/"az"
         // lassen die bisherige Katalog-Reihenfolge, also kurzschliessen erlaubt.
         let reorders = matches!(sort, Some(s) if !s.is_empty() && s != "az");
-        if genre.is_none() && year.is_none() && language.is_none() && !reorders {
+        if genre.is_none() && year.is_none() && language.is_none() && status.is_none() && !reorders
+        {
             return self.catalog(portal).await;
         }
         // Sprache gegen die bekannten Varianten prüfen (geht ohnehin parametrisiert
@@ -309,8 +319,15 @@ impl Backend {
             None => None,
         };
         // Lokaler Index zuerst (offline gefiltert + sortiert); nur ohne Index live.
-        if let Some(hits) = index::discover(portal, genre, year, language, sort) {
+        if let Some(hits) = index::discover(portal, genre, year, language, status, sort) {
             return Ok((hits, true));
+        }
+        // Der Live-Pfad kennt keinen Serienstatus (kein Listing-Endpunkt dafür) → der
+        // Status-Filter braucht den Index, wie der Sprach-Filter.
+        if status.is_some() {
+            return Err(core::error::Error::Parse(
+                "Status-Filter braucht den lokalen Index".into(),
+            ));
         }
         // Der Live-Pfad kann nicht nach Sprache filtern — die braucht den Index.
         if language.is_some() {
@@ -470,7 +487,8 @@ impl Backend {
         let Some(slug) = site::slug_from_url(url) else {
             return Ok(vec![]);
         };
-        let Some(mal_id) = core::aniskip::resolve_mal_id(&self.client(), &slug, season).await? else {
+        let Some(mal_id) = core::aniskip::resolve_mal_id(&self.client(), &slug, season).await?
+        else {
             return Ok(vec![]);
         };
         let intervals = core::aniskip::skip_times(&self.client(), mal_id, episode).await?;

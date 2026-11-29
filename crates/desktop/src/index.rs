@@ -164,6 +164,12 @@ fn title_has_rating(conn: &Connection) -> bool {
         .is_ok()
 }
 
+/// True, wenn der Snapshot die `status`-Spalte kennt (ältere haben sie nicht → der
+/// Status-Filter bleibt dann wirkungslos, statt die ganze Abfrage scheitern zu lassen).
+fn title_has_status(conn: &Connection) -> bool {
+    conn.prepare("SELECT status FROM title LIMIT 0").is_ok()
+}
+
 fn json_list(row: &rusqlite::Row, idx: usize) -> Vec<String> {
     row.get::<_, Option<String>>(idx)
         .ok()
@@ -225,6 +231,7 @@ pub fn discover(
     genre: Option<&str>,
     year: Option<u32>,
     language: Option<&str>,
+    status: Option<&str>,
     sort: Option<&str>,
 ) -> Option<Vec<SearchHit>> {
     let conn = open(portal)?;
@@ -262,6 +269,15 @@ pub fn discover(
     if let Some(l) = language {
         sql.push_str(" AND l.language = ?");
         args.push(Box::new(l.to_string()));
+    }
+    // Status-Filter nur, wenn der Snapshot die Spalte hat und ein gültiger Wert kommt.
+    // 'ongoing'/'completed' sind im Index abgeleitet (Jahres-Spanne); serienstream/filmo
+    // bleiben ohne Status → matchen keinen der beiden Filter.
+    if let Some(s) = status.filter(|s| matches!(*s, "ongoing" | "completed")) {
+        if title_has_status(&conn) {
+            sql.push_str(" AND t.status = ?");
+            args.push(Box::new(s.to_string()));
+        }
     }
     // Nur gedeckte Sortierungen. (… IS NULL) schiebt NULL/leer ans Ende; unbekannte
     // Werte fallen still auf Default. Bewertung/Beliebtheit sind erst nach einem
@@ -490,8 +506,27 @@ mod tests {
     fn rating_spalten_erkannt() {
         let old = old_schema();
         assert!(!title_has_rating(&old));
-        old.execute_batch("ALTER TABLE title ADD COLUMN rating REAL; ALTER TABLE title ADD COLUMN votes INTEGER;").unwrap();
+        old.execute_batch(
+            "ALTER TABLE title ADD COLUMN rating REAL; ALTER TABLE title ADD COLUMN votes INTEGER;",
+        )
+        .unwrap();
         assert!(title_has_rating(&old));
+    }
+
+    #[test]
+    fn status_spalte_erkannt_und_filter_optional() {
+        // Alter Snapshot ohne status-Spalte: Erkennung false, Filter darf nicht werfen.
+        let old = old_schema();
+        assert!(!title_has_status(&old));
+        // Die status-gefilterte discover-Form muss auf dem alten Schema NICHT vorbereitbar
+        // sein müssen — der Aufrufer hängt die Klausel nur bei title_has_status an. Ohne
+        // Spalte bleibt der Filter also aus (kein Fehler, nur wirkungslos).
+        old.execute_batch("ALTER TABLE title ADD COLUMN status TEXT;")
+            .unwrap();
+        assert!(title_has_status(&old));
+        // Mit Spalte filtert die Klausel sauber.
+        old.prepare("SELECT t.name FROM title t WHERE t.status = ?")
+            .expect("status-Filter muss mit Spalte vorbereitbar sein");
     }
 
     // Der Kern der Fail-open-Absicherung: auf einem alten Snapshot darf der Lese-Pfad

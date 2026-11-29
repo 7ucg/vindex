@@ -199,6 +199,7 @@ async fn discover(
     genre: Option<String>,
     year: Option<u32>,
     language: Option<String>,
+    status: Option<String>,
     sort: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<SearchHitDto>, String> {
@@ -209,6 +210,7 @@ async fn discover(
             genre.as_deref(),
             year,
             language.as_deref(),
+            status.as_deref(),
             sort.as_deref(),
         )
         .await

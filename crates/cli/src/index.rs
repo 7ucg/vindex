@@ -182,6 +182,7 @@ fn open_db(path: &str) -> anyhow::Result<Connection> {
            producers TEXT,
            rating REAL,
            votes INTEGER,
+           status TEXT,
            crawled_at INTEGER,
            UNIQUE(portal, slug)
          );
@@ -220,7 +221,32 @@ fn open_db(path: &str) -> anyhow::Result<Connection> {
     // schon haben, ignorieren. Alte Bestände bleiben NULL, bis sie neu gecrawlt werden.
     let _ = conn.execute("ALTER TABLE title ADD COLUMN rating REAL", []);
     let _ = conn.execute("ALTER TABLE title ADD COLUMN votes INTEGER", []);
+    // Serienstatus (laufend/abgeschlossen) nachrüsten.
+    let _ = conn.execute("ALTER TABLE title ADD COLUMN status TEXT", []);
+    backfill_status(&conn)?;
     Ok(conn)
+}
+
+/// Leitet den Serienstatus aus der Jahres-Spanne ab — ohne Netz, deterministisch, daher
+/// bei jedem DB-Öffnen idempotent nachgezogen (auch für ältere Schnappschüsse ohne Spalte).
+///
+/// Nur Titel mit echter Spanne („AAAA – BBBB", End-Jahr belegt) bekommen einen Status:
+/// End-Jahr < aktuelles Jahr ⇒ `completed`, sonst `ongoing`. aniworld liefert diese Spanne;
+/// serienstream (nur Start-Jahr) und filmo (Filme, Einzeljahr) bleiben bewusst NULL, weil
+/// ihr Ende nicht im Katalog steht — lieber kein Status als ein geratener.
+fn backfill_status(conn: &Connection) -> anyhow::Result<()> {
+    conn.execute(
+        "UPDATE title SET status = CASE
+             WHEN CAST(SUBSTR(TRIM(year), -4) AS INTEGER) < CAST(strftime('%Y','now') AS INTEGER)
+                 THEN 'completed'
+             ELSE 'ongoing'
+         END
+         WHERE status IS NULL
+           AND (year LIKE '%–%' OR year LIKE '%-%')
+           AND SUBSTR(TRIM(year), -4) GLOB '[0-9][0-9][0-9][0-9]'",
+        [],
+    )?;
+    Ok(())
 }
 
 /// Nach so vielen vergeblichen Auflöse-Versuchen eines Links gilt sein Portal-Link
@@ -1265,7 +1291,42 @@ fn import(args: ImportArgs) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_embed_url;
+    use super::{backfill_status, check_embed_url, open_db};
+
+    #[test]
+    fn status_aus_jahresspanne() {
+        let conn = open_db(":memory:").unwrap();
+        let ins = |slug: &str, year: &str| {
+            conn.execute(
+                "INSERT INTO title (portal, slug, url, name, year) VALUES ('aniworld', ?1, ?1, ?1, ?2)",
+                rusqlite::params![slug, year],
+            )
+            .unwrap();
+        };
+        let cur: i64 = conn
+            .query_row("SELECT CAST(strftime('%Y','now') AS INTEGER)", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        ins("abgeschlossen", "2002 – 2006"); // Spanne, Ende < jetzt
+        ins("laeuft", &format!("1999 – {cur}")); // Spanne bis jetzt
+        ins("einzeljahr", "2019"); // kein Ende bekannt → null
+        ins("ohne_jahr", ""); // leer → null
+        backfill_status(&conn).unwrap();
+        let st = |slug: &str| -> Option<String> {
+            conn.query_row("SELECT status FROM title WHERE slug = ?1", [slug], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(st("abgeschlossen").as_deref(), Some("completed"));
+        assert_eq!(st("laeuft").as_deref(), Some("ongoing"));
+        assert_eq!(st("einzeljahr"), None, "Einzeljahr hat kein belegtes Ende");
+        assert_eq!(st("ohne_jahr"), None);
+        // Idempotent: schon gesetzte Werte bleiben, zweiter Lauf ändert nichts.
+        backfill_status(&conn).unwrap();
+        assert_eq!(st("abgeschlossen").as_deref(), Some("completed"));
+    }
 
     fn ok(u: &str) -> bool {
         check_embed_url(u.to_string()).is_ok()

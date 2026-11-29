@@ -125,6 +125,7 @@ export function discover(
   genre?: string,
   year?: number,
   language?: string,
+  status?: string,
   sort?: string,
 ): Promise<SearchHit[]> {
   return invoke<SearchHit[]>("discover", {
@@ -132,6 +133,7 @@ export function discover(
     genre: genre || null,
     year: year ?? null,
     language: language || null,
+    status: status || null,
     sort: sort || null,
   });
 }

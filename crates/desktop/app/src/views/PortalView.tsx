@@ -127,6 +127,7 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
   const [genre, setGenre] = createSignal("");
   const [year, setYear] = createSignal(0);
   const [flang, setFlang] = createSignal("");
+  const [fstatus, setFstatus] = createSignal("");
   const [sort, setSort] = createSignal<Sort>("az");
   // az/za sortiert der Client (kein Refetch); year_*/newest ordnet das Backend —
   // nur die lösen ein Neuladen aus. undefined = Server behält Katalog-Reihenfolge.
@@ -137,10 +138,18 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
       genre: genre(),
       year: year(),
       language: flang(),
+      status: fstatus(),
       sort: serverSort(),
     }),
     (q) =>
-      discover(q.portal, q.genre || undefined, q.year || undefined, q.language || undefined, q.sort),
+      discover(
+        q.portal,
+        q.genre || undefined,
+        q.year || undefined,
+        q.language || undefined,
+        q.status || undefined,
+        q.sort,
+      ),
   );
   const [lib] = createResource(library);
   const [onlyLib, setOnlyLib] = createSignal(false);
@@ -150,6 +159,7 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
     setGenre("");
     setYear(0);
     setFlang("");
+    setFstatus("");
   });
   const [layout, setLayoutSig] = createSignal<Layout>(readLayout());
   const setLayout = (l: Layout) => {
@@ -459,11 +469,27 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
             class="cfg-input"
             style={{ "max-width": "140px" }}
             value={flang()}
+            aria-label={t("portal.all_langs")}
             onChange={(e) => setFlang(e.currentTarget.value)}
           >
             <option value="">{t("portal.all_langs")}</option>
             <For each={FILTER_LANGS}>{(l) => <option value={l}>{l}</option>}</For>
           </select>
+          {/* Serienstatus nur bei aniworld — nur dort steht im Index ein belegtes Ende
+              (Jahres-Spanne). serienstream/filmo haben keinen Status → kein toter Filter. */}
+          <Show when={props.portal === "aniworld"}>
+            <select
+              class="cfg-input"
+              style={{ "max-width": "150px" }}
+              value={fstatus()}
+              aria-label={t("portal.all_status")}
+              onChange={(e) => setFstatus(e.currentTarget.value)}
+            >
+              <option value="">{t("portal.all_status")}</option>
+              <option value="ongoing">{t("portal.status_ongoing")}</option>
+              <option value="completed">{t("portal.status_completed")}</option>
+            </select>
+          </Show>
           <Show when={(lib() ?? []).length > 0}>
             <button
               class="chip"
