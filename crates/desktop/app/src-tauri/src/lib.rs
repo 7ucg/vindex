@@ -1473,24 +1473,54 @@ async fn fetch_index_update(dir: String) -> Result<bool, String> {
     }
     let incoming = format!("{dir}-incoming");
     std::fs::create_dir_all(&incoming).map_err(|e| e.to_string())?;
-    for portal in ["aniworld", "serienstream", "filmo"] {
-        let bytes = client
+    // Deckel gegen aufgeblähte Antworten (serienstream ist ~72 MB; 300 MB lässt Luft).
+    const MAX_SNAPSHOT: u64 = 300 * 1024 * 1024;
+    let mut sizes: [(&str, u64); 3] = [("aniworld", 0), ("serienstream", 0), ("filmo", 0)];
+    for (portal, size) in sizes.iter_mut() {
+        let resp = client
             .get(format!("{INDEX_RELEASE_BASE}/{portal}.db.zst"))
             .send()
             .await
             .map_err(|e| e.to_string())?
             .error_for_status()
-            .map_err(|e| e.to_string())?
-            .bytes()
-            .await
             .map_err(|e| e.to_string())?;
-        std::fs::write(format!("{incoming}/{portal}.db.zst"), &bytes).map_err(|e| e.to_string())?;
+        if resp.content_length().is_some_and(|l| l > MAX_SNAPSHOT) {
+            return Err(format!("{portal}-Snapshot zu groß"));
+        }
+        // Gestreamt in die Datei mit Byte-Zähler — nie den ganzen Download in den RAM.
+        use futures_util::StreamExt;
+        use std::io::Write;
+        let mut file = std::fs::File::create(format!("{incoming}/{portal}.db.zst"))
+            .map_err(|e| e.to_string())?;
+        let mut written: u64 = 0;
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| e.to_string())?;
+            written += chunk.len() as u64;
+            if written > MAX_SNAPSHOT {
+                return Err(format!("{portal}-Snapshot zu groß"));
+            }
+            file.write_all(&chunk).map_err(|e| e.to_string())?;
+        }
+        *size = written;
     }
     // Verifiziert + atomar; ein kaputter/fremder Snapshot ersetzt nie eine intakte DB.
     vindex_desktop::ensure_index_unpacked(&incoming, &dir).map_err(|e| e.to_string())?;
+    // ensure_unpacked schreibt pro Portal einen `.stamp` (= Quell-Byte-Länge) NUR bei
+    // erfolgreicher Verifikation + Tausch. Den Release-Zeitstempel erst merken, wenn ALLE
+    // drei Portale sauber übernommen wurden — sonst scheitert einer still und wir würden
+    // „aktuell" melden, ohne es zu sein (nächster Lauf holt es dann nach).
+    let all_applied = sizes.iter().all(|(portal, size)| {
+        std::fs::read_to_string(format!("{dir}/{portal}.stamp"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            == Some(*size)
+    });
     let _ = std::fs::remove_dir_all(&incoming);
-    let _ = std::fs::write(&stamp_path, &remote);
-    Ok(true)
+    if all_applied {
+        let _ = std::fs::write(&stamp_path, &remote);
+    }
+    Ok(all_applied)
 }
 
 /// Index auf Knopfdruck aktualisieren (Einstellungen → „Index aktualisieren").
