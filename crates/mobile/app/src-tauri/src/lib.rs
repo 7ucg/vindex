@@ -545,6 +545,61 @@ async fn download(
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Listet die exportierten Downloads (Movies/vindex) als JSON-Array `[{name, uri}]`
+/// (`DownloadExport.listJson` über MediaStore). Für den Bibliothek-Tab.
+#[tauri::command]
+fn downloads() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        use jni::objects::{JClass, JObject, JString, JValue};
+        use jni::signature::RuntimeMethodSignature;
+        use jni::sys::jobject;
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+        let raw_ctx = ctx.context();
+        let res: Result<String, jni::errors::Error> = vm.attach_current_thread(|env| {
+            let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
+            let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
+            let loader = env
+                .call_method(
+                    &context,
+                    jni::jni_str!("getClassLoader"),
+                    gcl.method_signature(),
+                    &[],
+                )?
+                .l()?;
+            let cname: JObject = env.new_string("to.vindex.mobile.DownloadExport")?.into();
+            let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
+            let class_obj = env
+                .call_method(
+                    &loader,
+                    jni::jni_str!("loadClass"),
+                    lc.method_signature(),
+                    &[JValue::Object(&cname)],
+                )?
+                .l()?;
+            let class = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
+            let sig =
+                RuntimeMethodSignature::from_str("(Landroid/content/Context;)Ljava/lang/String;")?;
+            let ret = env.call_static_method(
+                &class,
+                jni::jni_str!("listJson"),
+                sig.method_signature(),
+                &[JValue::Object(&context)],
+            )?;
+            let obj = ret.l()?;
+            let jstr = unsafe { JString::from_raw(env, obj.as_raw() as jobject) };
+            let s: String = env.get_string(&jstr).map(Into::into).unwrap_or_default();
+            Ok(s)
+        });
+        return res.map_err(|e| format!("Bibliothek: {e:?}"));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok("[]".into())
+    }
+}
+
 /// Startet die Wiedergabe der aufgelösten Stream-URL im Media3-Player (`PlayerActivity`).
 /// `referer` wird, falls gesetzt, als Header mitgegeben. Launcht eine eigene Activity
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
@@ -559,8 +614,17 @@ fn play(
     // eigenen Resolver kommen): fail-closed parsen und die NORMALISIERTE URL
     // weiterreichen, damit Android-`Uri`/Media3 sie nicht anders deuten als hier
     // geprüft. http(s), kein userinfo, kein interner Host/IP, keine Steuerzeichen.
-    let url = vindex_desktop::core::http::validate_external_url(&url)
-        .map_err(|e| format!("Stream-URL: {e}"))?;
+    // Streams: http(s), fail-closed validiert + normalisiert. Lokale Downloads:
+    // nur content://media/ (eigener MediaStore), keine URL-Normalisierung.
+    let url = if url.starts_with("content://media/") {
+        if url.len() > 2048 || url.chars().any(|c| c.is_control()) {
+            return Err("ungültige content-URI".into());
+        }
+        url
+    } else {
+        vindex_desktop::core::http::validate_external_url(&url)
+            .map_err(|e| format!("Stream-URL: {e}"))?
+    };
     let referer = match referer.as_deref().filter(|r| !r.is_empty()) {
         Some(r) => Some(
             vindex_desktop::core::http::validate_external_url(r)
@@ -916,7 +980,7 @@ pub fn run() {
         .manage(backend)
         .invoke_handler(tauri::generate_handler![
             core_probe, catalog, search, seasons, episodes, title_meta, cover, resolve, aniskip,
-            play, download
+            play, download, downloads
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");

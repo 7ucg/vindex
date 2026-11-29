@@ -5,13 +5,54 @@ package to.vindex.mobile
 // Dadurch ist der Download in Dateimanager/Galerie sichtbar. Der Rust-Kern ruft
 // toMovies() nach Abschluss; bei Erfolg loescht er die app-private Kopie.
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 object DownloadExport {
+    // Listet die exportierten Downloads (Movies/vindex) als JSON `[{name, uri}]`.
+    // Ohne READ_MEDIA_VIDEO sieht die App ihre EIGENEN MediaStore-Eintraege.
+    @JvmStatic
+    fun listJson(context: Context): String {
+        val arr = JSONArray()
+        try {
+            val collection = if (Build.VERSION.SDK_INT >= 29) {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            } else {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            }
+            val proj = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME)
+            val sel: String?
+            val args: Array<String>?
+            if (Build.VERSION.SDK_INT >= 29) {
+                sel = "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
+                args = arrayOf("Movies/vindex/%")
+            } else {
+                sel = null
+                args = null
+            }
+            context.contentResolver.query(
+                collection, proj, sel, args, "${MediaStore.Video.Media.DATE_ADDED} DESC",
+            )?.use { c ->
+                val idCol = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                while (c.moveToNext()) {
+                    val id = c.getLong(idCol)
+                    val name = c.getString(nameCol) ?: continue
+                    val uri = ContentUris.withAppendedId(collection, id)
+                    arr.put(JSONObject().put("name", name).put("uri", uri.toString()))
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return arr.toString()
+    }
+
     @JvmStatic
     fun toMovies(context: Context, srcPath: String, displayName: String): Boolean {
         return try {

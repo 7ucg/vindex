@@ -263,7 +263,53 @@ document.getElementById("dback").addEventListener("click", () => {
   curUrl = null;
 });
 
-navBtns.forEach((b) => b.addEventListener("click", () => loadCatalog(b.dataset.portal)));
+// Bibliothek: heruntergeladene Dateien (Movies/vindex) listen und offline abspielen.
+async function loadLibrary(btn) {
+  navBtns.forEach((b) => b.classList.toggle("on", b === btn));
+  qEl.value = "";
+  setStatus("Lade Bibliothek …");
+  try {
+    const items = JSON.parse((await invoke("downloads")) || "[]");
+    gridEl.replaceChildren();
+    if (!items.length) {
+      setStatus("Noch keine Downloads.");
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const it of items) {
+      const card = document.createElement("div");
+      card.className = "card";
+      const t = document.createElement("div");
+      t.className = "t";
+      t.textContent = it.name;
+      const s = document.createElement("div");
+      s.className = "s";
+      s.textContent = "Offline";
+      card.append(t, s);
+      card.addEventListener("click", () => playLocal(it.uri, card));
+      frag.append(card);
+    }
+    gridEl.append(frag);
+    setStatus("");
+  } catch (e) {
+    setStatus("Fehler: " + e);
+  }
+}
+async function playLocal(uri, card) {
+  card.style.opacity = "0.5";
+  try {
+    await invoke("play", { url: uri, referer: null, skips: null, episodeKey: uri });
+  } catch (e) {
+    setStatus("Konnte nicht abspielen: " + e);
+    setTimeout(() => setStatus(""), 2500);
+  } finally {
+    card.style.opacity = "";
+  }
+}
+
+navBtns.forEach((b) =>
+  b.addEventListener("click", () => (b.dataset.lib ? loadLibrary(b) : loadCatalog(b.dataset.portal))),
+);
 qEl.addEventListener("change", () => doSearch(qEl.value));
 
 loadCatalog("aniworld");
