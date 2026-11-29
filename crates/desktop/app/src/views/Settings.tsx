@@ -439,8 +439,8 @@ export function Settings(): JSX.Element {
           {(i) => (
             <>
               <div class="field">
-                <label>{t("settings.index.folder")}</label>
-                <input class="cfg-input" value={i().dir} readonly />
+                <label for="set-idx-folder">{t("settings.index.folder")}</label>
+                <input id="set-idx-folder" class="cfg-input" value={i().dir} readonly />
               </div>
               <dl class="kv">
                 <For each={i().portals}>
@@ -525,9 +525,10 @@ export function Settings(): JSX.Element {
       <Section title={t("settings.downloads.title")} desc={t("settings.downloads.desc")}>
         <div class="set-fields">
         <div class="field">
-          <label>{t("settings.downloads.folder")}</label>
+          <label for="set-dl-folder">{t("settings.downloads.folder")}</label>
           <div style={{ display: "flex", gap: "8px" }}>
             <input
+              id="set-dl-folder"
               class="cfg-input"
               placeholder={t("settings.downloads.folderPlaceholder")}
               value={cfg().download_path ?? ""}
@@ -539,8 +540,9 @@ export function Settings(): JSX.Element {
           </div>
         </div>
         <div class="field">
-          <label>{t("settings.downloads.language")}</label>
+          <label for="set-dl-lang">{t("settings.downloads.language")}</label>
           <select
+            id="set-dl-lang"
             class="cfg-input"
             value={cfg().language ?? ""}
             onChange={(e) => update({ language: empty(e.currentTarget.value) })}
@@ -550,8 +552,9 @@ export function Settings(): JSX.Element {
           </select>
         </div>
         <div class="field">
-          <label>{t("settings.downloads.maxQuality")}</label>
+          <label for="set-dl-maxq">{t("settings.downloads.maxQuality")}</label>
           <select
+            id="set-dl-maxq"
             class="cfg-input"
             value={cfg().max_quality ?? ""}
             onChange={(e) => update({ max_quality: empty(e.currentTarget.value) })}
@@ -561,8 +564,9 @@ export function Settings(): JSX.Element {
           </select>
         </div>
         <div class="field">
-          <label>{t("settings.downloads.minQuality")}</label>
+          <label for="set-dl-minq">{t("settings.downloads.minQuality")}</label>
           <select
+            id="set-dl-minq"
             class="cfg-input"
             value={cfg().min_quality ?? ""}
             onChange={(e) => update({ min_quality: empty(e.currentTarget.value) })}
@@ -572,8 +576,9 @@ export function Settings(): JSX.Element {
           </select>
         </div>
         <div class="field">
-          <label>{t("settings.downloads.bandwidth")}</label>
+          <label for="set-dl-bw">{t("settings.downloads.bandwidth")}</label>
           <input
+            id="set-dl-bw"
             class="cfg-input"
             type="number"
             min="0"
@@ -584,8 +589,9 @@ export function Settings(): JSX.Element {
           />
         </div>
         <div class="field">
-          <label>{t("settings.downloads.delay")}</label>
+          <label for="set-dl-delay">{t("settings.downloads.delay")}</label>
           <input
+            id="set-dl-delay"
             class="cfg-input"
             type="number"
             min="0"
@@ -596,8 +602,9 @@ export function Settings(): JSX.Element {
           />
         </div>
         <div class="field">
-          <label>Dateinamen-Muster</label>
+          <label for="set-dl-naming">Dateinamen-Muster</label>
           <input
+            id="set-dl-naming"
             class="cfg-input"
             placeholder="{title} S{s2}E{e2}"
             value={cfg().naming_template ?? ""}
@@ -650,8 +657,9 @@ export function Settings(): JSX.Element {
         </div>
         <div class="set-fields">
           <div class="field">
-            <label>{t("settings.schedule.from")}</label>
+            <label for="set-sch-from">{t("settings.schedule.from")}</label>
             <input
+              id="set-sch-from"
               class="cfg-input"
               type="time"
               style={{ "max-width": "140px" }}
@@ -660,8 +668,9 @@ export function Settings(): JSX.Element {
             />
           </div>
           <div class="field">
-            <label>{t("settings.schedule.to")}</label>
+            <label for="set-sch-to">{t("settings.schedule.to")}</label>
             <input
+              id="set-sch-to"
               class="cfg-input"
               type="time"
               style={{ "max-width": "140px" }}
@@ -752,8 +761,9 @@ export function Settings(): JSX.Element {
           </button>
         </div>
         <div class="field">
-          <label>{t("settings.playback.anime4k")}</label>
+          <label for="set-pb-anime4k">{t("settings.playback.anime4k")}</label>
           <select
+            id="set-pb-anime4k"
             class="cfg-input"
             style={{ "max-width": "220px" }}
             value={cfg().anime4k ?? ""}
@@ -772,8 +782,8 @@ export function Settings(): JSX.Element {
       <Section title={t("settings.network.title")} desc={t("settings.network.desc")}>
         <div class="set-fields">
         <div class="field">
-          <label>{t("settings.network.dns")}</label>
-          <input class="cfg-input" value={t("settings.network.dnsValue")} disabled />
+          <label for="set-net-dns">{t("settings.network.dns")}</label>
+          <input id="set-net-dns" class="cfg-input" value={t("settings.network.dnsValue")} disabled />
         </div>
         <div class="controls" style={{ margin: "4px 0 12px" }}>
           <span class="sleep-label">{t("settings.network.antibot")}</span>
@@ -829,11 +839,11 @@ export function Settings(): JSX.Element {
           </div>
         </div>
         <div class="field">
-          <label>{t("settings.network.proxy")}</label>
+          <label for="set-net-proxy">{t("settings.network.proxy")}</label>
           <div style={{ display: "flex", gap: "8px" }}>
             <input
+              id="set-net-proxy"
               class="cfg-input"
-              aria-label={t("settings.network.proxy")}
               placeholder="http://host:port"
               value={proxyInput()}
               onInput={(e) => setProxyInput(e.currentTarget.value)}

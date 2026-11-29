@@ -10,7 +10,6 @@ import {
   type JSX,
 } from "solid-js";
 import { discover, seasons, episodes, startDownload, library, type SearchHit } from "../lib/api";
-import { onActivate } from "../lib/a11y";
 import { t } from "../lib/i18n";
 import { computeWindow } from "../lib/vgrid";
 import { sanitizeFilename } from "../lib/sanitize";
@@ -172,6 +171,8 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
     }
   };
   const [filter, setFilter] = createSignal("");
+  // Tastatur-Navigation: genau eine Karte ist tabbar (Roving-Tabindex), Pfeile bewegen den Fokus.
+  const [rovingIdx, setRovingIdx] = createSignal(0);
   // Mehrfachauswahl → Massen-Download (url → title).
   const [selectMode, setSelectMode] = createSignal(false);
   const [picked, setPicked] = createSignal<Map<string, string>>(new Map());
@@ -294,6 +295,7 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
     if (scrollEl) scrollEl.scrollTop = 0;
     else window.scrollTo(0, 0);
     setScrollTop(0);
+    setRovingIdx(0);
   });
 
   // Sichtbares Fenster: Start/Ende-Index + Spacer-Höhen für eine korrekte Scrollleiste.
@@ -311,6 +313,76 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
     }),
   );
   const windowItems = createMemo(() => visible().slice(win().start, win().end));
+
+  // Tabbar ist die aktive Karte — oder, wenn sie gerade aus dem virtualisierten
+  // Fenster gescrollt ist, die erste sichtbare, damit Tab das Grid immer erreicht.
+  const tabbableIdx = createMemo(() => {
+    const r = rovingIdx();
+    const w = win();
+    return r >= w.start && r < w.end ? r : w.start;
+  });
+
+  const scrollToY = (y: number) => {
+    if (scrollEl) scrollEl.scrollTop = Math.max(0, y);
+    else window.scrollTo(0, Math.max(0, y));
+    measureScroll();
+  };
+  // Zielkarte in Sicht bringen (aus der Virtualisierungs-Geometrie) und nach dem
+  // Nachrendern fokussieren.
+  const focusIdx = (idx: number) => {
+    const c = layout() === "grid" ? Math.max(1, cols()) : 1;
+    const row = Math.floor(idx / c);
+    const top = gridTop() + row * rowH();
+    const vpTop = curScrollTop();
+    const vpH = curViewportH();
+    if (rowH() > 0) {
+      if (top < vpTop) scrollToY(top - 8);
+      else if (top + rowH() > vpTop + vpH) scrollToY(top + rowH() - vpH + 8);
+    }
+    setRovingIdx(idx);
+    requestAnimationFrame(() => {
+      (outerEl?.querySelector(`[data-idx="${idx}"]`) as HTMLElement | null)?.focus();
+    });
+  };
+  const gridNav = (idx: number, e: KeyboardEvent) => {
+    const n = visible().length;
+    const c = layout() === "grid" ? Math.max(1, cols()) : 1;
+    let next = idx;
+    switch (e.key) {
+      case "ArrowRight":
+        next = idx + 1;
+        break;
+      case "ArrowLeft":
+        next = idx - 1;
+        break;
+      case "ArrowDown":
+        next = idx + c;
+        break;
+      case "ArrowUp":
+        next = idx - c;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = n - 1;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    if (next < 0 || next >= n) return;
+    focusIdx(next);
+  };
+  // Enter/Leertaste aktiviert, Pfeile/Pos1/Ende navigieren.
+  const cardKey = (h: SearchHit, idx: number, e: KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+      e.preventDefault();
+      onCard(h);
+      return;
+    }
+    gridNav(idx, e);
+  };
 
   const isMovie = () => props.portal === "filmo";
 
@@ -552,17 +624,21 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
             fallback={
               <div class="list">
                 <For each={windowItems()}>
-                  {(h) => (
+                  {(h, i) => {
+                    const idx = () => win().start + i();
+                    return (
                     <div
                       class="list-row"
                       classList={{ picked: picked().has(h.url) }}
                       title={h.url}
                       role="button"
-                      tabindex="0"
+                      tabindex={idx() === tabbableIdx() ? 0 : -1}
+                      data-idx={idx()}
                       aria-label={h.title}
                       aria-pressed={selectMode() ? picked().has(h.url) : undefined}
+                      onFocus={() => setRovingIdx(idx())}
                       onClick={() => onCard(h)}
-                      onKeyDown={onActivate(() => onCard(h))}
+                      onKeyDown={(e) => cardKey(h, idx(), e)}
                     >
                       <div class="list-thumb">
                         <Cover url={h.url} title={h.title} />
@@ -573,24 +649,29 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
                       <div class="list-title">{h.title}</div>
                       <div class="list-portal">{LABEL[props.portal]}</div>
                     </div>
-                  )}
+                    );
+                  }}
                 </For>
               </div>
             }
           >
             <div class="grid">
               <For each={windowItems()}>
-                {(h) => (
+                {(h, i) => {
+                  const idx = () => win().start + i();
+                  return (
                   <div
                     class="card"
                     classList={{ picked: picked().has(h.url) }}
                     title={h.url}
                     role="button"
-                    tabindex="0"
+                    tabindex={idx() === tabbableIdx() ? 0 : -1}
+                    data-idx={idx()}
                     aria-label={h.title}
                     aria-pressed={selectMode() ? picked().has(h.url) : undefined}
+                    onFocus={() => setRovingIdx(idx())}
                     onClick={() => onCard(h)}
-                    onKeyDown={onActivate(() => onCard(h))}
+                    onKeyDown={(e) => cardKey(h, idx(), e)}
                   >
                     <div class="poster">
                       <Cover url={h.url} title={h.title} />
@@ -619,7 +700,8 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
                     <div class="t">{h.title}</div>
                     <div class="s">{LABEL[props.portal]}</div>
                   </div>
-                )}
+                  );
+                }}
               </For>
             </div>
           </Show>
