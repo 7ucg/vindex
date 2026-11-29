@@ -152,17 +152,18 @@ async fn resolve(
 #[tauri::command]
 fn play(url: String, referer: Option<String>) -> Result<(), String> {
     // Defense-in-Depth (play ist ein IPC-Command, auch wenn url/referer aus dem
-    // eigenen Resolver kommen): fail-closed geparst, nur http(s), kein userinfo,
-    // kein interner Host/IP. Referer zusätzlich ohne Steuerzeichen (Header-Injection).
-    vindex_desktop::core::http::validate_external_url(&url)
+    // eigenen Resolver kommen): fail-closed parsen und die NORMALISIERTE URL
+    // weiterreichen, damit Android-`Uri`/Media3 sie nicht anders deuten als hier
+    // geprüft. http(s), kein userinfo, kein interner Host/IP, keine Steuerzeichen.
+    let url = vindex_desktop::core::http::validate_external_url(&url)
         .map_err(|e| format!("Stream-URL: {e}"))?;
-    if let Some(r) = referer.as_deref().filter(|r| !r.is_empty()) {
-        vindex_desktop::core::http::validate_external_url(r)
-            .map_err(|e| format!("Referer: {e}"))?;
-        if r.chars().any(|c| c.is_control()) {
-            return Err("Referer enthält unzulässige Zeichen".into());
-        }
-    }
+    let referer = match referer.as_deref().filter(|r| !r.is_empty()) {
+        Some(r) => Some(
+            vindex_desktop::core::http::validate_external_url(r)
+                .map_err(|e| format!("Referer: {e}"))?,
+        ),
+        None => None,
+    };
     #[cfg(target_os = "android")]
     {
         use jni::objects::{JClass, JObject, JValue};

@@ -31,8 +31,12 @@ class PlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val url = intent.getStringExtra("url")
-        // Nur http(s) abspielen — nie file:/content:/asset: (Local-File-Leak).
-        if (url.isNullOrEmpty() || !(url.startsWith("https://") || url.startsWith("http://"))) {
+        // Nur http(s) abspielen — nie file:/content:/asset: (Local-File-Leak) — und
+        // keine Steuerzeichen (abweichende Uri-Interpretation / Injection).
+        if (url.isNullOrEmpty() ||
+            !(url.startsWith("https://") || url.startsWith("http://")) ||
+            url.any { it.isISOControl() }
+        ) {
             finish()
             return
         }

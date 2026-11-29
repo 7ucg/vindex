@@ -352,7 +352,15 @@ pub fn host_is_forbidden_ip_literal(url: &str) -> bool {
 /// zeigen. Keinen DNS-Lookup — der endgültige Connect der Portale läuft über den
 /// 1.1.1.1-Resolver mit [`is_forbidden_ip`]; dies hier fängt offensichtlich interne
 /// Ziele schon am Command-Eingang ab.
-pub fn validate_external_url(url: &str) -> Result<(), String> {
+/// Gibt die **normalisierte** URL zurück, die der Aufrufer dann weiterreicht (nicht die
+/// rohe Eingabe) — sonst könnte ein zweiter Parser (Android-`Uri`, Media3) sie anders
+/// interpretieren als hier geprüft (Parser-Differential).
+pub fn validate_external_url(url: &str) -> Result<String, String> {
+    // Vor dem Parsen: keine Steuerzeichen/Backslashes (Header-Injection, abweichende
+    // Pfad-/Host-Interpretation zwischen Parsern).
+    if url.chars().any(|c| c.is_control()) || url.contains('\\') {
+        return Err("URL enthält unzulässige Zeichen".into());
+    }
     let u = reqwest::Url::parse(url).map_err(|_| "URL nicht parsebar".to_string())?;
     if !matches!(u.scheme(), "http" | "https") {
         return Err("nur http/https erlaubt".into());
@@ -364,6 +372,7 @@ pub fn validate_external_url(url: &str) -> Result<(), String> {
     let lower = host
         .trim_start_matches('[')
         .trim_end_matches(']')
+        .trim_end_matches('.') // abschließender Punkt (FQDN-Root) umgeht die Host-Prüfung sonst
         .to_ascii_lowercase();
     if lower == "localhost"
         || lower.ends_with(".localhost")
@@ -377,7 +386,7 @@ pub fn validate_external_url(url: &str) -> Result<(), String> {
             return Err("Ziel-IP gesperrt".into());
         }
     }
-    Ok(())
+    Ok(u.to_string())
 }
 
 /// True für IP-Ziele, auf die ein Redirect nicht zeigen darf (loopback, privat,
