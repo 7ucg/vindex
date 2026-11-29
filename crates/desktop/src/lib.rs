@@ -377,13 +377,14 @@ impl Backend {
                     .collect())
             }
             "filmo" => {
-                let Some(g) = genre else {
-                    return Err(core::error::Error::Parse(
-                        "filmo: Jahr-Filter nicht verfügbar".into(),
-                    ));
-                };
+                // Genre → /genres/<slug>, sonst Jahr → /movies?year=<jahr> (filmo filtert
+                // den Katalog serverseitig nach Jahr; gleiches Grid-Markup). year ist hier
+                // belegt, wenn genre fehlt — der reine Katalog-Fall ist oben abgefangen.
                 let base = site::filmo::BASE;
-                let url = format!("{base}/genres/{g}");
+                let url = match genre {
+                    Some(g) => format!("{base}/genres/{g}"),
+                    None => format!("{base}/movies?year={}", year.unwrap()),
+                };
                 let entries = site::filmo::fetch_listing(&self.client(), &url).await?;
                 Ok(entries
                     .into_iter()
