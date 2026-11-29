@@ -35,6 +35,7 @@ function render(hits, label) {
     s.className = "s";
     s.textContent = label;
     card.append(t, s);
+    card.addEventListener("click", () => openDetail(h.url, h.title));
     frag.append(card);
   }
   gridEl.append(frag);
@@ -69,6 +70,81 @@ async function doSearch(kw) {
     setStatus("Fehler: " + e);
   }
 }
+
+// ---- Detail (Titel → Staffeln → Folgen) --------------------------------------
+const detailEl = document.getElementById("detail");
+const dtitleEl = document.getElementById("dtitle");
+const ddescEl = document.getElementById("ddesc");
+const dseasonsEl = document.getElementById("dseasons");
+const depsEl = document.getElementById("deps");
+let curUrl = null;
+
+function pad(n) {
+  return n < 10 ? "0" + n : "" + n;
+}
+
+async function loadEpisodes(season, btn) {
+  [...dseasonsEl.children].forEach((b) => b.classList.toggle("on", b === btn));
+  depsEl.replaceChildren();
+  depsEl.textContent = "Lade Folgen …";
+  try {
+    const eps = await invoke("episodes", { url: curUrl, season });
+    depsEl.replaceChildren();
+    if (!eps.length) {
+      depsEl.textContent = "Keine Folgen.";
+      return;
+    }
+    for (const e of eps) {
+      const row = document.createElement("div");
+      row.className = "ep";
+      const n = document.createElement("div");
+      n.className = "n";
+      n.textContent = e.season === 0 ? "Film" : `S${pad(e.season)}E${pad(e.episode)}`;
+      const et = document.createElement("div");
+      et.className = "et";
+      et.textContent = e.title || "";
+      row.append(n, et);
+      depsEl.append(row);
+    }
+  } catch (err) {
+    depsEl.textContent = "Fehler: " + err;
+  }
+}
+
+async function openDetail(url, title) {
+  curUrl = url;
+  dtitleEl.textContent = title;
+  ddescEl.textContent = "";
+  dseasonsEl.replaceChildren();
+  depsEl.replaceChildren();
+  detailEl.hidden = false;
+  // Beschreibung (parallel, nicht blockierend).
+  invoke("title_meta", { url }).then((d) => (ddescEl.textContent = d || "")).catch(() => {});
+  // Staffeln laden, erste Staffel direkt öffnen.
+  depsEl.textContent = "Lade Staffeln …";
+  try {
+    const secs = await invoke("seasons", { url });
+    depsEl.replaceChildren();
+    if (!secs.length) {
+      depsEl.textContent = "Keine Staffeln.";
+      return;
+    }
+    secs.forEach((sec, i) => {
+      const b = document.createElement("button");
+      b.textContent = sec === 0 ? "Filme" : "Staffel " + sec;
+      b.addEventListener("click", () => loadEpisodes(sec, b));
+      dseasonsEl.append(b);
+      if (i === 0) loadEpisodes(sec, b);
+    });
+  } catch (err) {
+    depsEl.textContent = "Fehler: " + err;
+  }
+}
+
+document.getElementById("dback").addEventListener("click", () => {
+  detailEl.hidden = true;
+  curUrl = null;
+});
 
 navBtns.forEach((b) => b.addEventListener("click", () => loadCatalog(b.dataset.portal)));
 qEl.addEventListener("change", () => doSearch(qEl.value));

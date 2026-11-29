@@ -10,6 +10,14 @@ struct Hit {
     url: String,
 }
 
+#[derive(Serialize)]
+struct Ep {
+    url: String,
+    title: String,
+    season: u32,
+    episode: u32,
+}
+
 /// Lebenszeichen des Kerns (schnell, kein Netz).
 #[tauri::command]
 fn core_probe() -> String {
@@ -50,6 +58,41 @@ async fn search(keyword: String, backend: tauri::State<'_, Backend>) -> Result<V
         .collect())
 }
 
+/// Staffeln eines Titels (inkl. „0" für Filme, wie der Kern sie liefert).
+#[tauri::command]
+async fn seasons(url: String, backend: tauri::State<'_, Backend>) -> Result<Vec<u32>, String> {
+    backend.seasons(&url).await.map_err(|e| e.to_string())
+}
+
+/// Folgen einer Staffel.
+#[tauri::command]
+async fn episodes(
+    url: String,
+    season: u32,
+    backend: tauri::State<'_, Backend>,
+) -> Result<Vec<Ep>, String> {
+    let eps = backend
+        .episodes(&url, season)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(eps
+        .into_iter()
+        .map(|e| Ep {
+            url: e.url,
+            title: e.title,
+            season: e.season,
+            episode: e.index_in_season,
+        })
+        .collect())
+}
+
+/// Kurzbeschreibung eines Titels (für die Detailseite).
+#[tauri::command]
+async fn title_meta(url: String, backend: tauri::State<'_, Backend>) -> Result<String, String> {
+    let m = backend.title_meta(&url).await.map_err(|e| e.to_string())?;
+    Ok(m.description.unwrap_or_default())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Stufe 2 (TLS-Impersonate) an: auf Android gibt es kein .env, und mit nacktem reqwest
@@ -59,7 +102,9 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(backend)
-        .invoke_handler(tauri::generate_handler![core_probe, catalog, search])
+        .invoke_handler(tauri::generate_handler![
+            core_probe, catalog, search, seasons, episodes, title_meta
+        ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");
 }
