@@ -1,0 +1,47 @@
+# Selbst gehostetes Flatpak (nicht Flathub): verpackt die von Tauri gebaute .deb in die
+# GNOME-Runtime. Die .deb (inkl. gebündeltem obscura/ffmpeg + Index-DBs) wird von der CI
+# daneben gelegt (flatpak/vindex.deb), bevor flatpak-builder läuft.
+#
+# Flathub-Konventionen (App-ID == Dateiname von .desktop/Icon/MetaInfo) werden hier bewusst
+# erfüllt, damit Discover/GNOME Software Name, Autor, Lizenz und Icon sauber zeigen.
+app-id: to.vindex.desktop
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: vindex-desktop-app
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  # Tray / Benachrichtigungen
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Flatpak
+  # Download-Ziel: Standard der Downloads-Ordner; Rest über den Portal-Dateidialog.
+  - --filesystem=xdg-download:rw
+
+modules:
+  - name: vindex
+    buildsystem: simple
+    build-commands:
+      # .deb entpacken (ar + data.tar.*), Inhalt nach /app umziehen.
+      - ar x vindex.deb
+      - mkdir -p dpkg && tar -C dpkg -xf data.tar.*
+      - install -Dm755 dpkg/usr/bin/vindex-desktop-app /app/bin/vindex-desktop-app
+      # Ressourcen (Index-DBs + gebündeltes ffmpeg/obscura). Tauri sucht sie neben /app/lib.
+      - mkdir -p /app/lib/vindex && cp -a dpkg/usr/lib/vindex/. /app/lib/vindex/
+      # .desktop auf die App-ID umbenennen, Icon-Name angleichen.
+      - desktop-file-edit --set-icon=to.vindex.desktop --set-key=StartupWMClass --set-value=vindex-desktop-app dpkg/usr/share/applications/vindex.desktop
+      - install -Dm644 dpkg/usr/share/applications/vindex.desktop /app/share/applications/to.vindex.desktop.desktop
+      # Icons auf die App-ID umbenennen.
+      - install -Dm644 dpkg/usr/share/icons/hicolor/32x32/apps/vindex-desktop-app.png /app/share/icons/hicolor/32x32/apps/to.vindex.desktop.png
+      - install -Dm644 dpkg/usr/share/icons/hicolor/128x128/apps/vindex-desktop-app.png /app/share/icons/hicolor/128x128/apps/to.vindex.desktop.png
+      # MetaInfo heißt schon to.vindex.desktop.metainfo.xml.
+      - install -Dm644 dpkg/usr/share/metainfo/to.vindex.desktop.metainfo.xml /app/share/metainfo/to.vindex.desktop.metainfo.xml
+    sources:
+      - type: file
+        path: vindex.deb

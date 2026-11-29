@@ -1,0 +1,58 @@
+name: flatpak
+
+# Baut ein selbst gehostetes Flatpak-Bundle aus der bereits veröffentlichten .deb eines
+# Release-Tags und hängt es an dasselbe Release. Kein Flathub, kein Signing-Secret nötig.
+# Manuell ausgelöst (Tag als Eingabe), damit es nichts automatisch verändert.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag, z. B. v0.1.1"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: flatpak + flatpak-builder + GNOME-Runtime
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//47 org.gnome.Sdk//47
+
+      - name: .deb aus dem Release holen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unerwartete Tag-Form: $TAG"; exit 1; }
+          gh release download "$TAG" --repo "$REPO" --pattern '*_amd64.deb' --output crates/desktop/app/flatpak/vindex.deb
+          ls -la crates/desktop/app/flatpak/
+
+      - name: Flatpak bauen + bündeln
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cd crates/desktop/app/flatpak
+          flatpak-builder --user --force-clean --repo=repo build-dir to.vindex.desktop.yml
+          flatpak build-bundle repo "vindex-${TAG}-x86_64.flatpak" to.vindex.desktop --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          ls -la *.flatpak
+
+      - name: Bundle ans Release hängen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" crates/desktop/app/flatpak/vindex-*.flatpak --repo "$REPO" --clobber
