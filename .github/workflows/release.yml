@@ -127,7 +127,22 @@ jobs:
           projectPath: crates/desktop/app
           tagName: ${{ github.ref_name }}
           releaseName: "vindex ${{ github.ref_name }}"
-          # Direkt veröffentlichen: ein v*-Tag geht sofort live und macht den Auto-Updater
-          # scharf. Kein Draft-Zwischenschritt mehr.
-          releaseDraft: false
+          # Als Draft bauen; der publish-Job unten schaltet live, sobald ALLE Plattformen grün
+          # sind. So wird latest.json nie halbfertig veröffentlicht.
+          releaseDraft: true
           prerelease: false
+
+  # Auto-Veröffentlichung ohne Handgriff, aber erst wenn alle drei Plattform-Builds erfolgreich
+  # waren: läuft nur, wenn der komplette `release`-Matrix-Job grün ist (needs ⇒ impliziter
+  # success-Gate). Braucht kein Signing-Secret, nur den GITHUB_TOKEN. Verhindert ein
+  # Teil-Update, falls z. B. der macOS-Build fehlschlägt.
+  publish:
+    needs: release
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Release live schalten (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ github.ref_name }}" --repo "${{ github.repository }}" --draft=false --latest
