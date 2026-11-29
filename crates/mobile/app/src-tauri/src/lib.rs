@@ -151,6 +151,23 @@ async fn resolve(
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
 #[tauri::command]
 fn play(url: String, referer: Option<String>) -> Result<(), String> {
+    // Defense-in-Depth: nur http(s), kein IP-Literal auf eine gesperrte/interne
+    // Adresse, und ein sauberer Referer (http(s), keine Header-Injection-Zeichen) —
+    // obwohl url/referer aus dem eigenen Resolver kommen, ist play ein IPC-Command.
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Stream-URL muss http(s) sein".into());
+    }
+    if vindex_desktop::core::http::host_is_forbidden_ip_literal(&url) {
+        return Err("Stream-URL zeigt auf eine gesperrte Adresse".into());
+    }
+    if let Some(r) = referer.as_deref().filter(|r| !r.is_empty()) {
+        if !(r.starts_with("https://") || r.starts_with("http://")) {
+            return Err("Referer muss http(s) sein".into());
+        }
+        if r.chars().any(|c| c.is_control()) {
+            return Err("Referer enthält unzulässige Zeichen".into());
+        }
+    }
     #[cfg(target_os = "android")]
     {
         use jni::objects::{JClass, JObject, JValue};

@@ -31,11 +31,14 @@ class PlayerActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val url = intent.getStringExtra("url")
-        if (url.isNullOrEmpty()) {
+        // Nur http(s) abspielen — nie file:/content:/asset: (Local-File-Leak).
+        if (url.isNullOrEmpty() || !(url.startsWith("https://") || url.startsWith("http://"))) {
             finish()
             return
         }
+        // Referer defensiv saeubern: keine Steuerzeichen (Header-Injection), nur http(s).
         val referer = intent.getStringExtra("referer")
+            ?.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it.none { c -> c.isISOControl() } }
 
         // Immersive: System-Bars ausblenden, per Wisch wieder einblendbar.
         WindowCompat.setDecorFitsSystemWindows(window, false)

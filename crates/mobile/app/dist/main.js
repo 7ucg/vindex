@@ -104,10 +104,33 @@ async function loadEpisodes(season, btn) {
       et.className = "et";
       et.textContent = e.title || "";
       row.append(n, et);
+      row.addEventListener("click", () => playEpisode(e.url, n));
       depsEl.append(row);
     }
   } catch (err) {
     depsEl.textContent = "Fehler: " + err;
+  }
+}
+
+// Tap auf eine Folge: Stream auflösen (Hoster-Resolver, inkl. Stufe 3) und im
+// Media3-Player starten. Der Zustand wird am Nummern-Badge der Zeile angezeigt.
+let playing = false;
+async function playEpisode(url, badge) {
+  if (playing) return;
+  playing = true;
+  const label = badge.textContent;
+  badge.textContent = "…";
+  try {
+    const r = await invoke("resolve", { url });
+    await invoke("play", { url: r.url, referer: r.referer });
+    badge.textContent = "▶";
+    setTimeout(() => (badge.textContent = label), 1500);
+  } catch (err) {
+    badge.textContent = "✕";
+    ddescEl.textContent = "Konnte nicht abspielen: " + err;
+    setTimeout(() => (badge.textContent = label), 2500);
+  } finally {
+    playing = false;
   }
 }
 
