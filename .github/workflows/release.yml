@@ -127,5 +127,7 @@ jobs:
           projectPath: crates/desktop/app
           tagName: ${{ github.ref_name }}
           releaseName: "vindex ${{ github.ref_name }}"
-          releaseDraft: true
+          # Direkt veröffentlichen: ein v*-Tag geht sofort live und macht den Auto-Updater
+          # scharf. Kein Draft-Zwischenschritt mehr.
+          releaseDraft: false
           prerelease: false
