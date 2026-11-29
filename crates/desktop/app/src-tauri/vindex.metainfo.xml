@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>to.vindex.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>vindex</name>
+  <summary>Downloader und Streamer für aniworld, serienstream und filmo</summary>
+
+  <developer id="to.vindex">
+    <name>Baron</name>
+  </developer>
+  <!-- Ältere Software-Center lesen noch das veraltete Tag: -->
+  <developer_name>Baron</developer_name>
+
+  <description>
+    <p>
+      vindex durchstöbert aniworld.to, serienstream.to und filmo.to wie die Website —
+      mit Postern, Staffeln, Folgen und Filmen — lädt Titel herunter oder spielt den
+      extrahierten Stream direkt ohne Download ab.
+    </p>
+    <p>
+      Der Player läuft online wie offline: Spulen, Geschwindigkeit, Untertitel,
+      AniSkip (Intro/Outro überspringen), automatisch nächste Folge, Sleep-Timer und
+      Weiterschauen an der gemerkten Stelle. Alles bleibt lokal: keine Telemetrie,
+      kein Account, keine Cloud.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">vindex.desktop</launchable>
+  <icon type="stock">vindex-desktop-app</icon>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+  </categories>
+
+  <keywords>
+    <keyword>anime</keyword>
+    <keyword>stream</keyword>
+    <keyword>download</keyword>
+    <keyword>aniworld</keyword>
+    <keyword>serienstream</keyword>
+    <keyword>filmo</keyword>
+  </keywords>
+
+  <url type="homepage">https://github.com/7ucg/vindex</url>
+  <url type="bugtracker">https://github.com/7ucg/vindex/issues</url>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.1" date="2026-11-29">
+      <description>
+        <p>Paket-Metadaten (Autor, Lizenz, Beschreibung) in den Software-Centern, gebündeltes
+        ffmpeg und obscura, kein Browser-Kontextmenü mehr, besserer Mini-Player.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-11-29">
+      <description>
+        <p>Erste Veröffentlichung der Desktop-App.</p>
+      </description>
+    </release>
+  </releases>
+</component>

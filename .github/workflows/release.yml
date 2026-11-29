@@ -26,6 +26,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        # Keinen git-persistierten Token hinterlassen: der obscura-Build (Fremdcode) läuft
+        # später im selben Checkout. tauri-action nutzt den Token aus der Env, nicht aus git.
+        with:
+          persist-credentials: false
 
       - name: Systempakete (Linux)
         if: runner.os == 'Linux'
@@ -58,6 +62,61 @@ jobs:
       - name: Frontend-Abhängigkeiten
         working-directory: crates/desktop/app
         run: pnpm install --frozen-lockfile
+
+      # Mitgelieferte Binaries beschaffen (sind gitignored, also nicht im Checkout).
+      # Ohne sie fehlt der App obscura (Anti-Bot-Stufe 3) und ffmpeg (Remux jenseits H.264/AAC).
+      # Alles an feste Versionen gepinnt und per SHA-256 geprüft, bevor es in ein signiertes
+      # Release wandert — kein „latest", keine ungeprüften Downloads.
+      - name: ffmpeg + ffprobe (gepinnt + SHA-256-geprüft) beschaffen
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="crates/desktop/app/src-tauri/binaries"
+          mkdir -p "$BIN"
+          verify() { echo "$1  $2" | sha256sum -c -; }
+          # BtbN FFmpeg-Builds, fester Autobuild-Tag (Linux + Windows).
+          base="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-28-13-45"
+          name="ffmpeg-N-129349-g67240ca40f"
+          case "${{ runner.os }}" in
+            Linux)
+              curl -fsSL "$base/$name-linux64-gpl.tar.xz" -o ff.tar.xz
+              verify 12837560d8ed966ba669728cc972e66b7be44099de14af301fd928d1d2f8c501 ff.tar.xz
+              tar xf ff.tar.xz
+              cp "$name-linux64-gpl/bin/ffmpeg" "$name-linux64-gpl/bin/ffprobe" "$BIN/"
+              ;;
+            Windows)
+              curl -fsSL "$base/$name-win64-gpl.zip" -o ff.zip
+              verify 4605086cec2e9007ee575ab16623fc8d324b915002d624973d1d6e7456217ea1 ff.zip
+              7z x -y ff.zip >/dev/null
+              cp "$name-win64-gpl/bin/ffmpeg.exe" "$name-win64-gpl/bin/ffprobe.exe" "$BIN/"
+              ;;
+            macOS)
+              # evermeet, feste Version 9.1.
+              curl -fsSL https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip -o ffmpeg.zip
+              verify 9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a ffmpeg.zip
+              curl -fsSL https://evermeet.cx/ffmpeg/ffprobe-9.1.zip -o ffprobe.zip
+              verify fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918 ffprobe.zip
+              unzip -o ffmpeg.zip -d "$BIN"
+              unzip -o ffprobe.zip -d "$BIN"
+              ;;
+          esac
+          ls -la "$BIN"
+
+      # obscura (+ obscura-worker) aus dem Quell-Repo bauen — an einen festen Commit gepinnt
+      # und mit --locked (reproduzierbar, keine driftende Abhängigkeit). Schlägt das auf
+      # Win/macOS fehl, bleibt dank fail-fast:false der Linux-Build grün.
+      - name: obscura bauen (gepinnter Commit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="crates/desktop/app/src-tauri/binaries"
+          cargo install --git https://github.com/h4ckf0r0day/obscura \
+            --rev efe1c95962b33935fe9c53851566211074efe147 --locked \
+            obscura-cli --root "$PWD/obscura-install"
+          ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
+          cp "obscura-install/bin/obscura$ext" "$BIN/"
+          cp "obscura-install/bin/obscura-worker$ext" "$BIN/"
+          ls -la "$BIN"
 
       - uses: tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4 # v0
         env:

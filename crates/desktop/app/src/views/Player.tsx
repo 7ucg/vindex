@@ -6,7 +6,12 @@ import {
   snapBottomRight,
   type SkipInterval,
 } from "../lib/api";
-import { getCurrentWindow, LogicalSize, type PhysicalSize } from "@tauri-apps/api/window";
+import {
+  getCurrentWindow,
+  LogicalSize,
+  PhysicalPosition,
+  type PhysicalSize,
+} from "@tauri-apps/api/window";
 import { actionForKey } from "../lib/keybindings";
 import {
   closePlayer,
@@ -385,6 +390,20 @@ export function Player(props: { playback: Playback }): JSX.Element {
   // Fallback auf einen Fenster-Mini-Player (klein + immer oben).
   const [mini, setMini] = createSignal(false);
   let prevSize: PhysicalSize | null = null;
+  let prevPos: PhysicalPosition | null = null;
+  // Aus dem Mini-Player zurück: Größe UND Position wiederherstellen, Vordergrund
+  // wie zuvor. Auch beim Schließen des Players aufrufen, damit kein 480×300-Fenster bleibt.
+  const leaveMini = async () => {
+    const win = getCurrentWindow();
+    try {
+      if (prevSize) await win.setSize(prevSize);
+      if (prevPos) await win.setPosition(prevPos);
+      await win.setAlwaysOnTop(onTop());
+    } catch {
+      /* egal */
+    }
+    setMini(false);
+  };
   const togglePip = async () => {
     const v = video as
       | (HTMLVideoElement & { requestPictureInPicture?: () => Promise<unknown> })
@@ -402,14 +421,13 @@ export function Player(props: { playback: Playback }): JSX.Element {
     try {
       if (!mini()) {
         prevSize = await win.innerSize();
+        prevPos = await win.outerPosition();
         await win.setAlwaysOnTop(true);
         await win.setSize(new LogicalSize(480, 300));
         await snapBottomRight().catch(() => {});
         setMini(true);
       } else {
-        if (prevSize) await win.setSize(prevSize);
-        await win.setAlwaysOnTop(onTop());
-        setMini(false);
+        await leaveMini();
       }
     } catch {
       /* egal */
@@ -721,10 +739,11 @@ export function Player(props: { playback: Playback }): JSX.Element {
     if (extSubUrl) URL.revokeObjectURL(extSubUrl);
     // „Immer oben" gilt dem ganzen Fenster — beim Schließen zurücknehmen.
     if (onTop()) void setAlwaysOnTop(false).catch(() => {});
-    // Fenster-Mini-Player beim Schließen zurücksetzen (Größe + immer-oben).
+    // Fenster-Mini-Player beim Schließen zurücksetzen (Größe + Position + immer-oben).
     if (mini()) {
       const win = getCurrentWindow();
       if (prevSize) void win.setSize(prevSize).catch(() => {});
+      if (prevPos) void win.setPosition(prevPos).catch(() => {});
       void win.setAlwaysOnTop(false).catch(() => {});
     }
     if (hls) hls.destroy();

@@ -37,6 +37,17 @@ function detectPlatform(): void {
 }
 detectPlatform();
 
+// Browser-Kontextmenü (Zurück / Neu laden / Element untersuchen) im Desktop-Build
+// unterdrücken — das ist eine App, kein Browser. In Textfeldern bleibt das native
+// Menü (Kopieren/Einfügen); im reinen Web-Betrieb bleibt alles unangetastet.
+if (typeof (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ !== "undefined") {
+  document.addEventListener("contextmenu", (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t?.closest("input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+  });
+}
+
 const root = document.getElementById("root");
 if (root) {
   render(() => <App />, root);
