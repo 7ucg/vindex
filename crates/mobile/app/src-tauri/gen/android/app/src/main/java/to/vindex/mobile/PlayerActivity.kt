@@ -66,6 +66,9 @@ class PlayerActivity : ComponentActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
+        // CC-Button für Untertitel-/Audiospur-Auswahl; Geschwindigkeit sitzt im
+        // Zahnrad-Menü der Default-Controls.
+        playerView.setShowSubtitleButton(true)
         root.addView(playerView)
 
         val skipBtn = Button(this)
@@ -101,13 +104,15 @@ class PlayerActivity : ComponentActivity() {
         if (json.isNullOrEmpty()) return
         try {
             val arr = JSONArray(json)
-            for (i in 0 until arr.length()) {
+            // Defensiv: hoechstens 8 Intervalle, plausible Werte (Rust validiert schon).
+            val n = minOf(arr.length(), 8)
+            for (i in 0 until n) {
                 val o = arr.getJSONObject(i)
-                val start = (o.optDouble("start", 0.0) * 1000).toLong()
-                val end = (o.optDouble("end", 0.0) * 1000).toLong()
-                if (end <= start) continue
+                val sSec = o.optDouble("start", -1.0)
+                val eSec = o.optDouble("end", -1.0)
+                if (sSec.isNaN() || eSec.isNaN() || sSec < 0.0 || eSec <= sSec || (eSec - sSec) > 600.0) continue
                 val label = if (o.optString("kind") == "ed") "Outro überspringen" else "Intro überspringen"
-                skips.add(Skip(start, end, label))
+                skips.add(Skip((sSec * 1000).toLong(), (eSec * 1000).toLong(), label))
             }
         } catch (_: Throwable) {
         }
@@ -127,7 +132,10 @@ class PlayerActivity : ComponentActivity() {
                             btn.text = active.label
                             btn.visibility = Button.VISIBLE
                         }
-                        btn.setOnClickListener { pl.seekTo(active.endMs) }
+                        btn.setOnClickListener {
+                            val dur = pl.duration
+                            pl.seekTo(if (dur > 0) minOf(active.endMs, dur) else active.endMs)
+                        }
                     } else if (btn.visibility == Button.VISIBLE) {
                         btn.visibility = Button.GONE
                     }

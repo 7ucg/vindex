@@ -1,7 +1,7 @@
 //! vindex Android — Phase 1/2. Der vindex-core-Kern über die `vindex-desktop`-Facade,
 //! plus die ersten Browse-Commands fürs mobile Frontend.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use vindex_desktop::Backend;
 
 #[derive(Serialize)]
@@ -159,7 +159,7 @@ async fn cover(url: String, backend: tauri::State<'_, Backend>) -> Result<Option
 }
 
 /// AniSkip-Intervall (Intro/Outro) fürs Frontend/Player.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct SkipDto {
     start: f64,
     end: f64,
@@ -562,6 +562,35 @@ fn play(url: String, referer: Option<String>, skips: Option<String>) -> Result<(
                 .map_err(|e| format!("Referer: {e}"))?,
         ),
         None => None,
+    };
+    // AniSkip-Intervalle validieren (IPC-Eingabe + aus externem AniSkip): Größe,
+    // Anzahl, Wertebereiche; normalisiert re-serialisieren (nur das geht weiter).
+    let skips = match skips {
+        Some(s) if !s.is_empty() => {
+            if s.len() > 4096 {
+                return Err("skips zu groß".into());
+            }
+            let parsed: Vec<SkipDto> =
+                serde_json::from_str(&s).map_err(|_| "skips ungültig".to_string())?;
+            let clean: Vec<SkipDto> = parsed
+                .into_iter()
+                .filter(|k| {
+                    k.start.is_finite()
+                        && k.end.is_finite()
+                        && k.start >= 0.0
+                        && k.end > k.start
+                        && (k.end - k.start) <= 600.0
+                        && (k.kind == "op" || k.kind == "ed")
+                })
+                .take(8)
+                .collect();
+            if clean.is_empty() {
+                None
+            } else {
+                Some(serde_json::to_string(&clean).map_err(|e| e.to_string())?)
+            }
+        }
+        _ => None,
     };
     #[cfg(target_os = "android")]
     {
