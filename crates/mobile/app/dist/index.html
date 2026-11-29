@@ -22,19 +22,10 @@
   </head>
   <body>
     <h1>vindex</h1>
-    <p>Android — Phase 0</p>
-    <button id="btn">Kern antippen</button>
+    <p>Android — Phase 1</p>
+    <button id="btn">Hallo</button>
+    <button id="core">Kern prüfen</button>
     <div id="out"></div>
-    <script>
-      const out = document.getElementById("out");
-      document.getElementById("btn").addEventListener("click", async () => {
-        try {
-          const invoke = window.__TAURI__.core.invoke;
-          out.textContent = await invoke("greet", { name: "Baron" });
-        } catch (e) {
-          out.textContent = "Fehler: " + e;
-        }
-      });
-    </script>
+    <script src="main.js"></script>
   </body>
 </html>
