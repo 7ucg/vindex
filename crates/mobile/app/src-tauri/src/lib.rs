@@ -146,6 +146,72 @@ async fn resolve(
     })
 }
 
+/// Startet die Wiedergabe der aufgelösten Stream-URL im Media3-Player (`PlayerActivity`).
+/// `referer` wird, falls gesetzt, als Header mitgegeben. Launcht eine eigene Activity
+/// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
+#[tauri::command]
+fn play(url: String, referer: Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use jni::objects::{JClass, JObject, JValue};
+        use jni::signature::RuntimeMethodSignature;
+        use jni::sys::jobject;
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+        let raw_ctx = ctx.context();
+        let res: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
+            let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
+            // Player-Klasse über den App-ClassLoader laden (Native-Thread hat nur den
+            // System-Loader → sonst NoClassDefFound).
+            let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
+            let loader = env
+                .call_method(
+                    &context,
+                    jni::jni_str!("getClassLoader"),
+                    gcl.method_signature(),
+                    &[],
+                )?
+                .l()?;
+            let cname: JObject = env.new_string("to.vindex.mobile.Player")?.into();
+            let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
+            let class_obj = env
+                .call_method(
+                    &loader,
+                    jni::jni_str!("loadClass"),
+                    lc.method_signature(),
+                    &[JValue::Object(&cname)],
+                )?
+                .l()?;
+            let class = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
+            let jurl: JObject = env.new_string(url.as_str())?.into();
+            let jref: JObject = match referer.as_deref() {
+                Some(r) if !r.is_empty() => env.new_string(r)?.into(),
+                _ => JObject::null(),
+            };
+            let sig = RuntimeMethodSignature::from_str(
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+            )?;
+            env.call_static_method(
+                &class,
+                jni::jni_str!("launch"),
+                sig.method_signature(),
+                &[
+                    JValue::Object(&context),
+                    JValue::Object(&jurl),
+                    JValue::Object(&jref),
+                ],
+            )?;
+            Ok(())
+        });
+        return res.map_err(|e| format!("Player-Start: {e:?}"));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (url, referer);
+        Err("Player nur auf Android".into())
+    }
+}
+
 /// Android: rustls-platform-verifier (von reqwest fürs TLS-Cert-Checking genutzt) einmalig
 /// mit dem JNI-Context initialisieren — sonst panict jeder HTTPS-Request. JavaVM + Context
 /// kommen aus `ndk_context` (von Tauris Android-Glue gesetzt, bevor run() läuft).
@@ -388,7 +454,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(backend)
         .invoke_handler(tauri::generate_handler![
-            core_probe, catalog, search, seasons, episodes, title_meta, resolve
+            core_probe, catalog, search, seasons, episodes, title_meta, resolve, play
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");

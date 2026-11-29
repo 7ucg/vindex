@@ -87,6 +87,11 @@ dependencies {
     // Maven-Group ist org.rustls (Pfad .../maven/org/rustls/...), nicht "rustls".
     implementation("org.rustls:rustls-platform-verifier:$rustlsVerifierVersion")
     implementation("androidx.webkit:webkit:1.14.0")
+    // Media3/ExoPlayer für die Wiedergabe (HLS + MP4). Die Stream-CDNs lösen per
+    // System-DNS auf (nur die Portale sind ISP-geblockt), daher kein Proxy nötig.
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
