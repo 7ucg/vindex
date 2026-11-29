@@ -32,9 +32,18 @@ fn core_probe() -> String {
     )
 }
 
+/// Nur die drei bekannten Portale zulassen — `portal` landet in einem DB-Dateipfad,
+/// also kein freier String (Path-Traversal).
+fn valid_portal(p: &str) -> bool {
+    matches!(p, "aniworld" | "serienstream" | "filmo")
+}
+
 /// Katalog eines Portals (aniworld/serienstream/filmo) — aus dem Index, sonst live.
 #[tauri::command]
 async fn catalog(portal: String, backend: tauri::State<'_, Backend>) -> Result<Vec<Hit>, String> {
+    if !valid_portal(&portal) {
+        return Err("unbekanntes Portal".into());
+    }
     let (hits, _from_index) = backend.catalog(&portal).await.map_err(|e| e.to_string())?;
     Ok(hits
         .into_iter()
