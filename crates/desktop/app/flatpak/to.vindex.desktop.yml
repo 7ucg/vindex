@@ -39,8 +39,11 @@ modules:
       # Icons auf die App-ID umbenennen.
       - install -Dm644 dpkg/usr/share/icons/hicolor/32x32/apps/vindex-desktop-app.png /app/share/icons/hicolor/32x32/apps/to.vindex.desktop.png
       - install -Dm644 dpkg/usr/share/icons/hicolor/128x128/apps/vindex-desktop-app.png /app/share/icons/hicolor/128x128/apps/to.vindex.desktop.png
-      # MetaInfo heißt schon to.vindex.desktop.metainfo.xml.
+      # MetaInfo heißt schon to.vindex.desktop.metainfo.xml. launchable auf die im Flatpak
+      # umbenannte .desktop (to.vindex.desktop.desktop) zeigen lassen — sonst meldet
+      # appstreamcli compose „missing-launchable-desktop-file".
       - install -Dm644 dpkg/usr/share/metainfo/to.vindex.desktop.metainfo.xml /app/share/metainfo/to.vindex.desktop.metainfo.xml
+      - sed -i 's|>vindex.desktop<|>to.vindex.desktop.desktop<|' /app/share/metainfo/to.vindex.desktop.metainfo.xml
     sources:
       - type: file
         path: vindex.deb
