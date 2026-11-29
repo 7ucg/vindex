@@ -146,6 +146,122 @@ async fn resolve(
     })
 }
 
+/// Fortschritts-DTO fürs Frontend (einfacher als das Kern-`Progress`-Enum).
+#[derive(Serialize, Clone)]
+struct DlProgress {
+    phase: String,
+    done: u64,
+    total: u64,
+    bytes: u64,
+}
+
+/// Macht aus einem Titel einen dateisystem-sicheren Namensteil.
+fn sanitize_name(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '(' | ')') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    let out = if trimmed.is_empty() { "video" } else { trimmed };
+    out.chars().take(120).collect()
+}
+
+/// Lädt eine Episode/einen Film herunter (derselbe Kern-Pfad wie Desktop:
+/// resolve + nativer HLS, ffmpeg-frei). Zielordner vorerst app-privat (SAF folgt).
+/// Fortschritt geht als `download:progress`-Event ans Frontend. Gibt den Zielpfad zurück.
+#[tauri::command]
+async fn download(
+    url: String,
+    title: String,
+    season: u32,
+    episode: u32,
+    is_film: bool,
+    lang: Option<String>,
+    app: tauri::AppHandle,
+    backend: tauri::State<'_, Backend>,
+) -> Result<String, String> {
+    use std::str::FromStr;
+    use tauri::{Emitter, Manager};
+    use vindex_desktop::core::download::{Progress, ProgressSink};
+    use vindex_desktop::core::model::Language;
+
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    let mut ov = vindex_desktop::DownloadOverrides::default();
+    ov.native_hls = Some(true);
+    ov.no_ffmpeg = Some(true);
+    ov.out_dir = Some(dir);
+    if let Some(l) = lang
+        .as_deref()
+        .filter(|l| !l.is_empty())
+        .and_then(|l| Language::from_str(l).ok())
+    {
+        ov.language = Some(l);
+    }
+    let marker = if is_film {
+        format!("{} Film {:02}", sanitize_name(&title), episode)
+    } else {
+        format!("{} S{:02}E{:02}", sanitize_name(&title), season, episode)
+    };
+    let mut prefs =
+        vindex_desktop::prefs_from_settings(&backend.settings(), format!("{marker}.mkv"), &ov);
+    vindex_desktop::with_language_fallback(&mut prefs);
+
+    let app2 = app.clone();
+    let sink: ProgressSink = std::sync::Arc::new(move |p: Progress| {
+        let dto = match p {
+            Progress::Resolving => DlProgress {
+                phase: "resolving".into(),
+                done: 0,
+                total: 0,
+                bytes: 0,
+            },
+            Progress::Started { total_segments } => DlProgress {
+                phase: "started".into(),
+                done: 0,
+                total: total_segments.unwrap_or(0) as u64,
+                bytes: 0,
+            },
+            Progress::Segment { done, total, bytes } => DlProgress {
+                phase: "segment".into(),
+                done: done as u64,
+                total: total as u64,
+                bytes,
+            },
+            Progress::Muxing => DlProgress {
+                phase: "muxing".into(),
+                done: 0,
+                total: 0,
+                bytes: 0,
+            },
+            Progress::Finished => DlProgress {
+                phase: "finished".into(),
+                done: 0,
+                total: 0,
+                bytes: 0,
+            },
+        };
+        let _ = app2.emit("download:progress", dto);
+    });
+
+    let path = backend
+        .download_with_progress(&url, &prefs, None, Some(&sink))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Startet die Wiedergabe der aufgelösten Stream-URL im Media3-Player (`PlayerActivity`).
 /// `referer` wird, falls gesetzt, als Header mitgegeben. Launcht eine eigene Activity
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
@@ -467,7 +583,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(backend)
         .invoke_handler(tauri::generate_handler![
-            core_probe, catalog, search, seasons, episodes, title_meta, resolve, play
+            core_probe, catalog, search, seasons, episodes, title_meta, resolve, play, download
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");
