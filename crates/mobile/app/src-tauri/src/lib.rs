@@ -1,31 +1,65 @@
-//! vindex Android — Phase 0: minimales Gerüst. Beweist, dass die Tauri-Android-Toolchain
-//! baut und das Frontend im System-WebView lädt. Der vindex-core-Kern (Scraper/Download)
-//! kommt in Phase 1 über die `vindex-desktop`-Facade dazu.
+//! vindex Android — Phase 1/2. Der vindex-core-Kern über die `vindex-desktop`-Facade,
+//! plus die ersten Browse-Commands fürs mobile Frontend.
 
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hallo {name} — vindex Android läuft.")
+use serde::Serialize;
+use vindex_desktop::Backend;
+
+#[derive(Serialize)]
+struct Hit {
+    title: String,
+    url: String,
 }
 
-/// Phase-1-Nachweis: ruft eine Funktion der `vindex-desktop`-Facade auf (zwingt den
-/// gesamten Kern — vindex-core mit BoringSSL/wreq/rusqlite — in den Android-Build).
+/// Lebenszeichen des Kerns (schnell, kein Netz).
 #[tauri::command]
 fn core_probe() -> String {
     let dir = vindex_desktop::index_dir();
     format!(
-        "vindex-core im Android-Build aktiv. Index-Ordner: {}",
+        "Kern aktiv. Index: {}",
         if dir.trim().is_empty() {
-            "(noch keiner)"
+            "(keiner)"
         } else {
             &dir
         }
     )
 }
 
+/// Katalog eines Portals (aniworld/serienstream/filmo) — aus dem Index, sonst live.
+#[tauri::command]
+async fn catalog(portal: String, backend: tauri::State<'_, Backend>) -> Result<Vec<Hit>, String> {
+    let (hits, _from_index) = backend.catalog(&portal).await.map_err(|e| e.to_string())?;
+    Ok(hits
+        .into_iter()
+        .map(|h| Hit {
+            title: h.title,
+            url: h.url,
+        })
+        .collect())
+}
+
+/// Titel-Suche über die Portale.
+#[tauri::command]
+async fn search(keyword: String, backend: tauri::State<'_, Backend>) -> Result<Vec<Hit>, String> {
+    let (hits, _from_index) = backend.search(&keyword).await.map_err(|e| e.to_string())?;
+    Ok(hits
+        .into_iter()
+        .map(|h| Hit {
+            title: h.title,
+            url: h.url,
+        })
+        .collect())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Stufe 2 (TLS-Impersonate) an: auf Android gibt es kein .env, und mit nacktem reqwest
+    // (Stufe 1) blockt die Portal-Anti-Bot. DNS bleibt im Kern fest auf 1.1.1.1.
+    vindex_desktop::core::http::set_impersonate(true);
+    let backend = Backend::new().expect("Backend-Init fehlgeschlagen");
+
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![greet, core_probe])
+        .manage(backend)
+        .invoke_handler(tauri::generate_handler![core_probe, catalog, search])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");
 }

@@ -5,27 +5,70 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>vindex</title>
     <style>
-      :root { color-scheme: dark; }
-      body {
-        margin: 0; min-height: 100dvh;
-        display: flex; flex-direction: column; align-items: center; justify-content: center;
-        gap: 18px; padding: 24px;
-        background: #0c0a16; color: #ece9f5;
-        font-family: system-ui, -apple-system, sans-serif;
-        text-align: center;
+      :root {
+        color-scheme: dark;
+        --bg: #0c0a16; --surface: #141126; --surface2: #1b1730;
+        --line: rgba(255,255,255,.08); --text: #ece9f5; --muted: #a79fc4;
+        --accent: #7c5cff;
+        --safe-top: env(safe-area-inset-top, 0px);
+        --safe-bottom: env(safe-area-inset-bottom, 0px);
       }
-      h1 { margin: 0; font-size: 28px; background: linear-gradient(90deg,#7c5cff,#b14cff,#ff4d9d); -webkit-background-clip: text; background-clip: text; color: transparent; }
-      p { margin: 0; color: #a79fc4; }
-      button { margin-top: 8px; padding: 12px 20px; border: 0; border-radius: 12px; background: #7c5cff; color: #fff; font-size: 15px; }
-      #out { min-height: 1.4em; font-weight: 600; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text);
+        font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+      header {
+        position: sticky; top: 0; z-index: 10;
+        padding: calc(var(--safe-top) + 12px) 16px 12px;
+        background: color-mix(in srgb, var(--bg) 88%, transparent);
+        backdrop-filter: blur(12px); border-bottom: 1px solid var(--line);
+      }
+      .brand { font-size: 20px; font-weight: 800;
+        background: linear-gradient(90deg,#7c5cff,#b14cff,#ff4d9d);
+        -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .searchrow { display: flex; gap: 8px; margin-top: 10px; }
+      input {
+        flex: 1; min-width: 0; padding: 11px 14px; border-radius: 12px;
+        border: 1px solid var(--line); background: var(--surface2); color: var(--text); font-size: 15px;
+      }
+      main { padding: 12px 12px calc(84px + var(--safe-bottom)); min-height: 60dvh; }
+      #status { color: var(--muted); padding: 24px 8px; text-align: center; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+      .card {
+        background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+        padding: 12px; min-height: 92px; display: flex; flex-direction: column; justify-content: flex-end;
+      }
+      .card:active { background: var(--surface2); }
+      .card .t { font-weight: 600; font-size: 14px; line-height: 1.25; }
+      .card .s { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+      nav {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+        display: flex; padding: 6px 6px calc(6px + var(--safe-bottom));
+        background: color-mix(in srgb, var(--bg) 92%, transparent);
+        backdrop-filter: blur(12px); border-top: 1px solid var(--line);
+      }
+      nav button {
+        flex: 1; border: 0; background: none; color: var(--muted);
+        padding: 10px 4px; border-radius: 12px; font-size: 12.5px; font-weight: 600;
+      }
+      nav button.on { color: #fff; background: var(--accent); }
     </style>
   </head>
   <body>
-    <h1>vindex</h1>
-    <p>Android — Phase 1</p>
-    <button id="btn">Hallo</button>
-    <button id="core">Kern prüfen</button>
-    <div id="out"></div>
+    <header>
+      <div class="brand">vindex</div>
+      <div class="searchrow">
+        <input id="q" type="search" placeholder="Suchen …" enterkeyhint="search" />
+      </div>
+    </header>
+    <main>
+      <div id="status">Lade …</div>
+      <div id="grid" class="grid" hidden></div>
+    </main>
+    <nav>
+      <button data-portal="aniworld" class="on">aniworld</button>
+      <button data-portal="serienstream">serienstream</button>
+      <button data-portal="filmo">filmo</button>
+    </nav>
     <script src="main.js"></script>
   </body>
 </html>
