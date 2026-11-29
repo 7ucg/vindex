@@ -35,14 +35,23 @@
       }
       main { padding: 12px 12px calc(84px + var(--safe-bottom)); min-height: 60dvh; }
       #status { color: var(--muted); padding: 24px 8px; text-align: center; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
       .card {
         background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
         padding: 12px; min-height: 92px; display: flex; flex-direction: column; justify-content: flex-end;
+        position: relative; overflow: hidden; background-size: cover; background-position: center;
       }
-      .card:active { background: var(--surface2); }
-      .card .t { font-weight: 600; font-size: 14px; line-height: 1.25; }
-      .card .s { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+      .card:active { filter: brightness(0.85); }
+      /* Mit Poster: Aspect-Ratio 2:3, Text unten auf dunklem Verlauf lesbar. */
+      .card.has-cover { aspect-ratio: 2 / 3; min-height: 0; border-color: transparent; }
+      .card.has-cover::after {
+        content: ""; position: absolute; inset: 0;
+        background: linear-gradient(transparent 45%, rgba(0,0,0,.82));
+      }
+      .card .t { font-weight: 600; font-size: 14px; line-height: 1.25; position: relative; z-index: 1; }
+      .card .s { color: var(--muted); font-size: 11.5px; margin-top: 4px; position: relative; z-index: 1; }
+      .card.has-cover .t { color: #fff; }
+      .card.has-cover .s { color: rgba(255,255,255,.8); }
       nav {
         position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
         display: flex; padding: 6px 6px calc(6px + var(--safe-bottom));

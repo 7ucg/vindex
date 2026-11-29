@@ -18,6 +18,37 @@ function setStatus(text) {
   gridEl.hidden = !!text;
 }
 
+// Poster werden erst geladen, wenn die Karte sichtbar wird (tausende Treffer bleiben
+// so flüssig). Das Bild holt der Kern über 1.1.1.1 und liefert es als data:-URI.
+const coverCache = new Map();
+const coverObserver = new IntersectionObserver(
+  (entries, obs) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const card = en.target;
+      obs.unobserve(card);
+      loadCover(card, card.dataset.url);
+    }
+  },
+  { rootMargin: "300px" },
+);
+async function loadCover(card, url) {
+  if (!url) return;
+  try {
+    let uri = coverCache.get(url);
+    if (uri === undefined) {
+      uri = await invoke("cover", { url });
+      coverCache.set(url, uri);
+    }
+    if (uri) {
+      card.style.backgroundImage = `url("${uri}")`;
+      card.classList.add("has-cover");
+    }
+  } catch (_) {
+    /* kein Poster -> Text-Karte bleibt */
+  }
+}
+
 function render(hits, label) {
   gridEl.replaceChildren();
   if (!hits.length) {
@@ -28,6 +59,7 @@ function render(hits, label) {
   for (const h of hits.slice(0, MAX_RENDER)) {
     const card = document.createElement("div");
     card.className = "card";
+    card.dataset.url = h.url;
     const t = document.createElement("div");
     t.className = "t";
     t.textContent = h.title;
@@ -36,6 +68,7 @@ function render(hits, label) {
     s.textContent = label;
     card.append(t, s);
     card.addEventListener("click", () => openDetail(h.url, h.title));
+    coverObserver.observe(card);
     frag.append(card);
   }
   gridEl.append(frag);

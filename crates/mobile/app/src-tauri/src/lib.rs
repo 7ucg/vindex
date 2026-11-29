@@ -102,6 +102,40 @@ async fn title_meta(url: String, backend: tauri::State<'_, Backend>) -> Result<S
     Ok(m.description.unwrap_or_default())
 }
 
+/// Poster eines Titels als `data:`-URI (für das Grid). Die Poster-URL kommt aus dem
+/// Index; das Bild wird über den **1.1.1.1-Client** geholt (die Portal-Domain ist
+/// system-DNS-blockiert) und als data:-URI zurückgegeben (CSP erlaubt `data:`,
+/// umgeht die `<img>`-DNS-Sperre). SSRF: Poster-URL wird validiert, der Client
+/// filtert interne IPs. `None`, wenn kein Poster/Download fehlschlägt.
+#[tauri::command]
+async fn cover(url: String, backend: tauri::State<'_, Backend>) -> Result<Option<String>, String> {
+    let Some(poster) = backend.cover(&url).await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    if vindex_desktop::core::http::validate_external_url(&poster).is_err() {
+        return Ok(None);
+    }
+    let client = vindex_desktop::core::http::client().map_err(|e| e.to_string())?;
+    let resp = match client.get(&poster).send().await {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Ok(None),
+    };
+    let ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .filter(|c| c.starts_with("image/"))
+        .unwrap_or("image/jpeg")
+        .to_string();
+    let bytes = match resp.bytes().await {
+        Ok(b) if !b.is_empty() && b.len() <= 3_000_000 => b,
+        _ => return Ok(None),
+    };
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(Some(format!("data:{ct};base64,{b64}")))
+}
+
 /// Aufgelöster Stream (für Player/Download).
 #[derive(Serialize)]
 struct StreamInfo {
@@ -779,7 +813,8 @@ pub fn run() {
     tauri::Builder::default()
         .manage(backend)
         .invoke_handler(tauri::generate_handler![
-            core_probe, catalog, search, seasons, episodes, title_meta, resolve, play, download
+            core_probe, catalog, search, seasons, episodes, title_meta, cover, resolve, play,
+            download
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");
