@@ -6532,6 +6532,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "hickory-resolver",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

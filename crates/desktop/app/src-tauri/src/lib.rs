@@ -1324,7 +1324,12 @@ fn bundled_tool(name: &str) -> Option<String> {
 /// und (auf Unix) weder die Datei noch ihr Verzeichnis group-/world-schreibbar sind —
 /// sonst könnte ein anderer Nutzer ein Binary unterschieben (Code-Execution).
 fn safe_tool_path(path: &std::path::Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
+    // Erst kanonisch auflösen (Symlinks + `..` entfernen), damit die Prüfung unten nicht
+    // über einen präparierten Pfad umgangen werden kann.
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    let Ok(meta) = std::fs::symlink_metadata(&real) else {
         return false;
     };
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -1333,15 +1338,24 @@ fn safe_tool_path(path: &std::path::Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        // 0o022 = group- oder world-writable.
-        if meta.mode() & 0o022 != 0 {
-            return false;
-        }
-        if let Some(dir) = path.parent() {
-            match std::fs::metadata(dir) {
-                Ok(dm) if dm.mode() & 0o022 == 0 => {}
-                _ => return false,
+        // Die Datei UND jeder Vorfahr müssen Eigentümer root (0) oder ich sein und dürfen
+        // nicht group-/world-writable (0o022) sein — sonst könnte jemand ein Binary
+        // unterschieben (Code-Execution). Deckt auch eine relozierte Exe ab, deren
+        // abgeleiteter FHS-Pfad in einem fremd-beschreibbaren Ordner läge.
+        let me = unsafe { libc::getuid() };
+        let mut cur: Option<&std::path::Path> = Some(real.as_path());
+        while let Some(p) = cur {
+            let Ok(m) = std::fs::metadata(p) else {
+                return false;
+            };
+            if m.mode() & 0o022 != 0 {
+                return false;
             }
+            let owner = m.uid();
+            if owner != 0 && owner != me {
+                return false;
+            }
+            cur = p.parent();
         }
     }
     true

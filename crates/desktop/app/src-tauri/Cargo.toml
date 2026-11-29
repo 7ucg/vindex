@@ -63,6 +63,10 @@ battery = "0.7"
 # Die headless-testbare Facade — der ganze Scraper/Download-Kern lebt dort.
 vindex-desktop = { path = "../../" }
 
+# getuid für den Eigentümer-Check mitgelieferter Binaries (safe_tool_path).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 # Vom tauri-cli im Dev-Modus gesetzt.
 custom-protocol = ["tauri/custom-protocol"]
