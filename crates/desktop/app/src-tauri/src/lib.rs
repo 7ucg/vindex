@@ -1292,6 +1292,19 @@ fn bundled_tool(name: &str) -> Option<String> {
         cands.push(d.join(&fname));
         cands.push(d.join("binaries").join(&fname));
         cands.push(d.join("resources").join("binaries").join(&fname));
+        // FHS-Layout (deb/rpm/AppImage): Exe in <prefix>/bin, Resources in
+        // <prefix>/lib/<productName>/binaries/. Der Tauri-Builder (→ resource_dir())
+        // existiert hier noch nicht, darum die Ableitung über die Exe. productName ist
+        // „vindex" (fest in tauri.conf). Deckt /usr/lib/vindex/binaries und AppImage-Mount ab.
+        if let Some(prefix) = d.parent() {
+            cands.push(
+                prefix
+                    .join("lib")
+                    .join("vindex")
+                    .join("binaries")
+                    .join(&fname),
+            );
+        }
     }
     // Compile-Zeit-Quellpfad NUR im Debug-Build (sonst Binary-Planting-Risiko: der
     // Pfad der Build-Maschine könnte auf dem Zielsystem fremd beschreibbar sein).

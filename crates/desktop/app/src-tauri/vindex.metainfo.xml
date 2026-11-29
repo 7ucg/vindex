@@ -50,6 +50,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.4" date="2026-11-29">
+      <description>
+        <p>Gebündeltes obscura/ffmpeg wird in der installierten App wieder gefunden
+        (Pfad im System-Layout). RPM ist GPG-signiert.</p>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-11-29">
       <description>
         <p>RPM ist jetzt GPG-signiert, damit das In-App-Update auf signaturpflichtigen

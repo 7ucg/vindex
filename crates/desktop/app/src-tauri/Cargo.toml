@@ -1,7 +1,7 @@
 [package]
 name = "vindex-desktop-app"
 description = "vindex Desktop (Tauri-Frontend auf der vindex-desktop-Facade)."
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 license = "MIT"
 authors = ["Baron"]
