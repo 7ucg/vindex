@@ -6,7 +6,8 @@ Exe bzw. in `resources/binaries`) nach:
 
 - `ffmpeg` — Remux/Mux, falls der ffmpeg-freie Pfad nicht greift
 - `ffprobe` — Höhenprüfung bei Einzel-MP4
-- `obscura` — Headless-Browser (Anti-Bot Stufe 3)
+- `obscura` — Headless-Browser (Anti-Bot Stufe 3). **Braucht `obscura-worker` daneben** —
+  obscura startet den Worker aus dem eigenen Verzeichnis; beide gehören zusammen hierher.
 
 Unter Windows mit `.exe`. Wird ein Programm hier gefunden, setzt die App die passende
 `VINDEX_*`-Variable automatisch darauf; fehlt es, fällt sie auf den PATH zurück. Das
