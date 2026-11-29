@@ -63,9 +63,10 @@
       "rpm": {
         "files": {
           "/usr/share/metainfo/to.vindex.desktop.metainfo.xml": "vindex.metainfo.xml",
-          "/usr/lib/vindex/RPM-GPG-KEY-vindex": "vindex-rpm-public.asc"
+          "/etc/pki/rpm-gpg/RPM-GPG-KEY-vindex": "vindex-rpm-public.asc"
         },
-        "postInstallScript": "rpm-postinstall.sh"
+        "postInstallScript": "rpm-postinstall.sh",
+        "postRemoveScript": "rpm-postremove.sh"
       }
     }
   },
