@@ -210,9 +210,10 @@ pub async fn provider_links(
             body = crate::http::get_text_impersonate(episode_url, None).await?;
         }
         // Anti-Bot Stufe 3 (opt-in): kommt die Seite weiter nicht durch (oder ist
-        // Impersonate aus), den Headless-Browser obscura versuchen — der rendert JS
-        // und löst JS-/Cloudflare-Interstitials, DNS erzwungen über 1.1.1.1.
-        if crate::http::looks_like_challenge(&body, status) && crate::browser::obscura_enabled() {
+        // Impersonate aus), einen echten Browser versuchen — obscura (Desktop) oder
+        // den System-WebView (Android, über den Provider). Rendert JS und löst JS-/
+        // Cloudflare-Interstitials, DNS erzwungen über 1.1.1.1.
+        if crate::http::looks_like_challenge(&body, status) && crate::browser::stage3_enabled() {
             body = crate::browser::fetch_html(episode_url).await?;
         }
         if crate::http::looks_like_challenge(&body, status) {

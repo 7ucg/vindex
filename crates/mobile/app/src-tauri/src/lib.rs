@@ -122,6 +122,168 @@ fn init_android_tls() {
     }
 }
 
+/// Roher `jclass`-Pointer der `Stage3WebView`-Klasse (als usize). Ein frisch
+/// attachter tokio-Thread hat nur den System-Classloader (→ `NoClassDefFound` für
+/// App-Klassen), darum die Klasse einmal in [`run`] (UI-Thread, App-Classloader)
+/// finden, als Global-Ref halten (prozessweit geleakt) und nur den Pointer cachen —
+/// kein jni-Typ mit 'static, der sonst das Send-Future-Boxing bricht.
+#[cfg(target_os = "android")]
+static STAGE3_CLASS_PTR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Findet `Stage3WebView` über den App-Classloader und cached den rohen jclass-Pointer.
+/// Aus [`run`] (UI-Thread) aufzurufen.
+#[cfg(target_os = "android")]
+fn cache_stage3_class() {
+    use jni::objects::{JObject, JValue};
+    use jni::signature::RuntimeMethodSignature;
+    use std::sync::atomic::Ordering;
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let raw_ctx = ctx.context();
+    let res: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
+        let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
+        // `FindClass` auf einem attachten Thread trifft nur den System-Classloader
+        // (→ NoClassDefFound für App-Klassen — auch run() läuft nicht auf dem App-
+        // Loader-Thread). Darum den App-ClassLoader explizit vom Activity-Context
+        // holen (Methodenaufruf auf einem globalen Objekt, von jedem Thread gültig)
+        // und `loadClass` nutzen.
+        let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
+        let loader = env
+            .call_method(
+                &context,
+                jni::jni_str!("getClassLoader"),
+                gcl.method_signature(),
+                &[],
+            )?
+            .l()?;
+        // loadClass erwartet die Binär-Notation mit Punkten, nicht Slashes.
+        let name: JObject = env.new_string("to.vindex.mobile.Stage3WebView")?.into();
+        let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
+        let class_obj = env
+            .call_method(
+                &loader,
+                jni::jni_str!("loadClass"),
+                lc.method_signature(),
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        // Global-Ref bewusst leaken (into_raw) — lebt prozessweit; nur der Pointer wird
+        // gecacht, damit kein 'static-jni-Typ im Future auftaucht.
+        let raw = env.new_global_ref(&class_obj)?.into_raw() as usize;
+        STAGE3_CLASS_PTR.store(raw, Ordering::SeqCst);
+        Ok(())
+    });
+    match res {
+        Ok(()) => eprintln!("VINDEX: Stage3WebView-Klasse gecacht"),
+        Err(e) => eprintln!("VINDEX: Stage3-Klasse-Cache Fehler: {e:?}"),
+    }
+}
+
+/// Anti-Bot Stufe 3 auf Android: statt obscura rendert der System-WebView die
+/// Challenge-Seite. Ruft die Kotlin-Seite (`Stage3WebView.fetch`) über JNI, die
+/// nach Netz-Ruhe `nativeStage3Result` zurückruft — hier über einen oneshot-Kanal
+/// eingesammelt. `mode`: Html (gerendertes HTML) oder FinalUrl (finale URL).
+#[cfg(target_os = "android")]
+async fn android_stage3(
+    url: String,
+    mode: vindex_desktop::core::browser::Stage3Mode,
+) -> vindex_desktop::core::error::Result<String> {
+    use jni::objects::{JClass, JObject, JValue};
+    use jni::signature::RuntimeMethodSignature;
+    use jni::sys::{jlong, jobject};
+    use std::sync::atomic::Ordering;
+    use tokio::sync::oneshot;
+    use vindex_desktop::core::browser::Stage3Mode;
+    use vindex_desktop::core::error::Error;
+
+    let mode_int: i32 = match mode {
+        Stage3Mode::Html => 0,
+        Stage3Mode::FinalUrl => 1,
+    };
+
+    let class_ptr = STAGE3_CLASS_PTR.load(Ordering::SeqCst);
+    if class_ptr == 0 {
+        return Err(Error::extract(
+            "stage3",
+            "Stage3WebView-Klasse nicht gecacht",
+        ));
+    }
+
+    let (tx, rx) = oneshot::channel::<Result<String, String>>();
+    let cb_ptr = Box::into_raw(Box::new(tx)) as jlong;
+
+    // Den JNI-Aufruf in einen eigenen Block: die rohen JVM-Pointer (nicht `Send`)
+    // müssen VOR dem `.await` unten gedroppt sein, sonst ist das Future nicht Send.
+    let call: Result<(), jni::errors::Error> = {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+        let raw_ctx = ctx.context();
+        vm.attach_current_thread(|env| {
+            let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
+            // Gecachte Klasse (Global-Ref, App-Classloader) aus dem Pointer; kein
+            // find_class vom Native-Thread (würde den System-Loader treffen).
+            let class = unsafe { JClass::from_raw(env, class_ptr as jobject) };
+            let jurl: JObject = env.new_string(url.as_str())?.into();
+            // Signatur zur Laufzeit geparst, Methodenname compile-time (jni_str!).
+            let sig = RuntimeMethodSignature::from_str(
+                "(Landroid/content/Context;Ljava/lang/String;IJ)V",
+            )?;
+            env.call_static_method(
+                &class,
+                jni::jni_str!("fetch"),
+                sig.method_signature(),
+                &[
+                    JValue::Object(&context),
+                    JValue::Object(&jurl),
+                    JValue::Int(mode_int),
+                    JValue::Long(cb_ptr),
+                ],
+            )?;
+            Ok(())
+        })
+    };
+    if let Err(e) = call {
+        // Kotlin hat nie übernommen → Box selbst zurückholen, kein Leak.
+        unsafe {
+            drop(Box::from_raw(
+                cb_ptr as *mut oneshot::Sender<Result<String, String>>,
+            ));
+        }
+        return Err(Error::extract("stage3", format!("WebView-Aufruf: {e:?}")));
+    }
+
+    match tokio::time::timeout(std::time::Duration::from_secs(60), rx).await {
+        Ok(Ok(Ok(s))) => Ok(s),
+        Ok(Ok(Err(e))) => Err(Error::extract("stage3", e)),
+        Ok(Err(_)) => Err(Error::extract("stage3", "WebView-Kanal geschlossen")),
+        Err(_) => Err(Error::extract("stage3", "WebView-Timeout")),
+    }
+}
+
+/// JNI-Rückweg der Kotlin-Seite: reicht das Stufe-3-Ergebnis in den oneshot-Sender.
+/// `callback_ptr` ist der Box-Pointer aus [`android_stage3`]; wird hier konsumiert.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_to_vindex_mobile_Stage3WebView_nativeStage3Result<'caller>(
+    mut unowned_env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    callback_ptr: jni::sys::jlong,
+    ok: jni::sys::jboolean,
+    data: jni::objects::JString<'caller>,
+) {
+    use tokio::sync::oneshot;
+    let sender =
+        unsafe { Box::from_raw(callback_ptr as *mut oneshot::Sender<Result<String, String>>) };
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<()> {
+            let s: String = String::from(env.get_string(&data)?);
+            let result = if ok { Ok(s) } else { Err(s) };
+            let _ = sender.send(result);
+            Ok(())
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "android")]
@@ -129,6 +291,15 @@ pub fn run() {
     // Stufe 2 (TLS-Impersonate) an: auf Android gibt es kein .env, und mit nacktem reqwest
     // (Stufe 1) blockt die Portal-Anti-Bot. DNS bleibt im Kern fest auf 1.1.1.1.
     vindex_desktop::core::http::set_impersonate(true);
+    // Stufe 3 über den System-WebView (obscura gibt es auf Android nicht). Klasse
+    // jetzt (UI-Thread, App-Classloader) cachen, sonst findet der tokio-Thread sie nicht.
+    #[cfg(target_os = "android")]
+    {
+        cache_stage3_class();
+        vindex_desktop::core::browser::set_stage3_provider(Some(Box::new(|url, mode| {
+            Box::pin(android_stage3(url, mode))
+        })));
+    }
     let backend = Backend::new().expect("Backend-Init fehlgeschlagen");
 
     tauri::Builder::default()

@@ -11,7 +11,9 @@
 //!
 //! Opt-in über `VINDEX_OBSCURA` (Pfad zum obscura-Binary). Ohne das ist Stufe 3 aus.
 
+use std::future::Future;
 use std::net::IpAddr;
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::RwLock;
 use std::time::Duration;
@@ -44,6 +46,55 @@ fn obscura_path() -> Option<String> {
 /// True, wenn Stufe 3 aktiv ist (obscura-Pfad gesetzt).
 pub fn obscura_enabled() -> bool {
     OBSCURA_PATH.read().map(|g| g.is_some()).unwrap_or(false)
+}
+
+/// Was Stufe 3 liefern soll: die gerenderte Seite oder nur die finale URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage3Mode {
+    /// Gerendertes HTML (`document.documentElement.outerHTML`) — wie `--dump html`.
+    Html,
+    /// Finale URL nach allen Redirects (`location.href`) — wie `--eval location.href`.
+    FinalUrl,
+}
+
+type Stage3Future = Pin<Box<dyn Future<Output = Result<String>> + Send>>;
+/// Prozessweiter Stufe-3-Provider. Alternative zu obscura für Plattformen ohne
+/// externe Binaries (Android: der System-WebView rendert selbst). Gesetzt ⇒ hat
+/// Vorrang vor obscura. Bekommt URL + Modus, liefert HTML bzw. finale URL.
+type Stage3Provider = Box<dyn Fn(String, Stage3Mode) -> Stage3Future + Send + Sync>;
+static STAGE3_PROVIDER: RwLock<Option<Stage3Provider>> = RwLock::new(None);
+
+/// Setzt (oder löscht mit `None`) den Stufe-3-Provider. Auf Android bedient ihn die
+/// App mit dem System-WebView; auf Desktop ungenutzt (dort macht obscura Stufe 3).
+pub fn set_stage3_provider(provider: Option<Stage3Provider>) {
+    if let Ok(mut g) = STAGE3_PROVIDER.write() {
+        *g = provider;
+    }
+}
+
+fn stage3_provider_present() -> bool {
+    STAGE3_PROVIDER.read().map(|g| g.is_some()).unwrap_or(false)
+}
+
+/// True, wenn Stufe 3 irgendwie verfügbar ist — über einen Provider (WebView) **oder**
+/// obscura. Portal-Code gated die Challenge-Eskalation darüber (statt nur obscura).
+pub fn stage3_enabled() -> bool {
+    stage3_provider_present() || obscura_enabled()
+}
+
+/// Ruft den gesetzten Provider auf (Lock wird vor dem `await` wieder freigegeben,
+/// damit das Future `'static`/Send ungestört laufen kann).
+async fn call_stage3_provider(url: &str, mode: Stage3Mode) -> Result<String> {
+    let fut = {
+        let g = STAGE3_PROVIDER
+            .read()
+            .map_err(|_| Error::extract("stage3", "Provider-Lock vergiftet"))?;
+        match g.as_ref() {
+            Some(f) => f(url.to_string(), mode),
+            None => return Err(Error::extract("stage3", "Stufe-3-Provider nicht gesetzt")),
+        }
+    };
+    fut.await
 }
 
 /// Obergrenze für die von obscura gelieferte Seite.
@@ -86,11 +137,35 @@ fn is_http_url(url: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Vorab-Prüfung für jeden Stufe-3-Abruf — gilt **gleich** für obscura und den
+/// WebView-Provider, damit der Provider-Pfad nicht fail-open die SSRF-Härtung
+/// umgeht: http(s), kein IP-Literal auf eine gesperrte/interne Adresse, und kein
+/// gesetzter Egress-Proxy (den Stufe 3 sonst umgehen würde).
+fn validate_stage3_target(url: &str) -> Result<()> {
+    if !is_http_url(url) {
+        return Err(Error::extract("stage3", "URL ist nicht http/https"));
+    }
+    if crate::http::host_is_forbidden_ip_literal(url) {
+        return Err(Error::extract("stage3", "Ziel-IP ist gesperrt"));
+    }
+    if crate::http::proxy_configured() {
+        return Err(Error::extract(
+            "stage3",
+            "Stufe 3 mit gesetztem VINDEX_PROXY nicht unterstützt (würde den Egress-Proxy umgehen)",
+        ));
+    }
+    Ok(())
+}
+
 /// Holt die gerenderte Seite über obscura (`--dump html`). DNS läuft über den
 /// lokalen 1.1.1.1-Resolver-Proxy. `Err`, wenn Stufe 3 aus ist, die URL kein
 /// http(s) ist, ein Egress-Proxy (`VINDEX_PROXY`) gesetzt ist (den Stufe 3 umgehen
 /// würde) oder obscura scheitert.
 pub async fn fetch_html(url: &str) -> Result<String> {
+    validate_stage3_target(url)?;
+    if stage3_provider_present() {
+        return call_stage3_provider(url, Stage3Mode::Html).await;
+    }
     run_obscura_fetch(url, &["--dump", "html"]).await
 }
 
@@ -100,6 +175,18 @@ pub async fn fetch_html(url: &str) -> Result<String> {
 /// Pfad an der Challenge verlieren. `Err` wie bei [`fetch_html`], zusätzlich wenn das
 /// Eval keine http(s)-URL liefert.
 pub async fn final_url(url: &str) -> Result<String> {
+    validate_stage3_target(url)?;
+    if stage3_provider_present() {
+        let out = call_stage3_provider(url, Stage3Mode::FinalUrl).await?;
+        let u = out.trim().trim_matches('"').trim();
+        if !is_http_url(u) {
+            return Err(Error::extract(
+                "stage3",
+                "Provider lieferte keine http(s)-URL",
+            ));
+        }
+        return Ok(u.to_string());
+    }
     let out = run_obscura_fetch(
         url,
         &["--eval", "location.href", "--wait-until", "networkidle0"],
