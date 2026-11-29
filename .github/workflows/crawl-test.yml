@@ -1,0 +1,63 @@
+name: crawl-test
+
+# Einmaliger Machbarkeits-Test: kommt ein GitHub-Runner durch die Portal-Anti-Bot?
+# Baut die CLI + obscura und crawlt eine kleine Stichprobe (--limit) aller drei Portale
+# mit dem vollen Stack (Impersonate Stufe 2 + obscura Stufe 3, DNS 1.1.1.1 im Kern fest).
+# Nur manuell. Verändert nichts — schreibt in ein Wegwerf-Verzeichnis.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Titel pro Portal (Stichprobe)"
+        required: false
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  crawl:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          save-if: false
+
+      - name: CLI bauen (webkit-frei)
+        run: cargo build --release --bin vindex
+
+      - name: obscura bauen (gepinnter Commit)
+        run: |
+          set -euo pipefail
+          cargo install --git https://github.com/h4ckf0r0day/obscura \
+            --rev efe1c95962b33935fe9c53851566211074efe147 --locked \
+            obscura-cli --root "$PWD/obscura-install"
+          ls -la obscura-install/bin
+
+      - name: Stichproben-Crawl aller Portale
+        env:
+          VINDEX_IMPERSONATE: "1"
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          set -u
+          [[ "$LIMIT" =~ ^[0-9]+$ ]] || LIMIT=5
+          export VINDEX_OBSCURA="$PWD/obscura-install/bin/obscura"
+          BIN=target/release/vindex
+          echo "obscura: $VINDEX_OBSCURA"
+          for p in aniworld serienstream filmo; do
+            echo "::group::crawl $p (limit $LIMIT)"
+            if timeout 600 "$BIN" index build --portal "$p" --limit "$LIMIT" --dir testidx --concurrency 4 --delay-ms 300; then
+              echo "RESULT $p: OK (exit 0)"
+            else
+              echo "RESULT $p: FEHLER (exit $?)"
+            fi
+            echo "::endgroup::"
+          done
+          echo "=== Bestand nach dem Test ==="
+          "$BIN" index stats --dir testidx || true
