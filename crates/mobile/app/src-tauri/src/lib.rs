@@ -102,6 +102,50 @@ async fn title_meta(url: String, backend: tauri::State<'_, Backend>) -> Result<S
     Ok(m.description.unwrap_or_default())
 }
 
+/// Aufgelöster Stream (für Player/Download).
+#[derive(Serialize)]
+struct StreamInfo {
+    url: String,
+    referer: Option<String>,
+    is_hls: bool,
+}
+
+/// Löst eine Episoden-/Film-URL zum ersten spielbaren Stream auf — derselbe erprobte
+/// Pfad wie `watch`/Download (Hoster-Resolver inkl. Stufe 3). `lang` ist optional
+/// (Fallback über die übrigen Sprachen). Android erzwingt ffmpeg-frei: nativer HLS,
+/// kein externes ffmpeg-Binary. Der zurückgegebene `referer` muss der Player beim
+/// Abruf mitsenden (später über den lokalen Stream-Proxy).
+#[tauri::command]
+async fn resolve(
+    url: String,
+    lang: Option<String>,
+    backend: tauri::State<'_, Backend>,
+) -> Result<StreamInfo, String> {
+    use std::str::FromStr;
+    use vindex_desktop::core::model::Language;
+    let mut ov = vindex_desktop::DownloadOverrides::default();
+    ov.native_hls = Some(true);
+    ov.no_ffmpeg = Some(true);
+    if let Some(l) = lang
+        .as_deref()
+        .filter(|l| !l.is_empty())
+        .and_then(|l| Language::from_str(l).ok())
+    {
+        ov.language = Some(l);
+    }
+    let mut prefs = vindex_desktop::prefs_from_settings(&backend.settings(), "stream", &ov);
+    vindex_desktop::with_language_fallback(&mut prefs);
+    let r = backend
+        .resolve_playback(&url, &prefs)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(StreamInfo {
+        url: r.url,
+        referer: r.referer,
+        is_hls: r.is_hls,
+    })
+}
+
 /// Android: rustls-platform-verifier (von reqwest fürs TLS-Cert-Checking genutzt) einmalig
 /// mit dem JNI-Context initialisieren — sonst panict jeder HTTPS-Request. JavaVM + Context
 /// kommen aus `ndk_context` (von Tauris Android-Glue gesetzt, bevor run() läuft).
@@ -344,7 +388,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(backend)
         .invoke_handler(tauri::generate_handler![
-            core_probe, catalog, search, seasons, episodes, title_meta
+            core_probe, catalog, search, seasons, episodes, title_meta, resolve
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");
