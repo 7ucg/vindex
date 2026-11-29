@@ -12,7 +12,7 @@
 //! Opt-in über `VINDEX_OBSCURA` (Pfad zum obscura-Binary). Ohne das ist Stufe 3 aus.
 
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::RwLock;
@@ -94,7 +94,13 @@ async fn call_stage3_provider(url: &str, mode: Stage3Mode) -> Result<String> {
             None => return Err(Error::extract("stage3", "Stufe-3-Provider nicht gesetzt")),
         }
     };
-    fut.await
+    let out = fut.await?;
+    // Gleiche Obergrenze wie beim obscura-Pfad: ein kompromittierter/fehlerhafter
+    // Provider soll nicht beliebig viel Speicher liefern können.
+    if out.len() > MAX_HTML_BYTES {
+        return Err(Error::extract("stage3", "Provider-Antwort zu groß"));
+    }
+    Ok(out)
 }
 
 /// Obergrenze für die von obscura gelieferte Seite.
@@ -428,6 +434,121 @@ async fn handle_connect(mut client: TcpStream, expected_auth: &str) {
         }
     };
 
+    if client
+        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+}
+
+/// Startet (prozessweit genau einmal) einen lokalen CONNECT-Proxy auf `127.0.0.1`,
+/// der jeden `CONNECT host:443|80` über 1.1.1.1 auflöst ([`resolve_safe`], also mit
+/// [`crate::http::is_forbidden_ip`]-Filter gegen interne Ziele) und durchtunnelt.
+///
+/// Für den Android-System-WebView (Stufe 3): der nutzt sonst den System-DNS und
+/// scheitert an den ISP-DNS-Sperren der Portale. Anders als der obscura-Proxy
+/// **ohne** Proxy-Auth, weil der WebView keinen `Proxy-Authorization`-Header senden
+/// kann — abgesichert stattdessen durch die reine `127.0.0.1`-Bindung, den Ziel-Port-
+/// Whitelist (80/443) und den `is_forbidden_ip`-Filter (kein Tunnel zu internen IPs).
+/// Läuft in einem eigenen Thread mit eigener Runtime; gibt die gebundene Adresse zurück.
+pub fn start_stage3_proxy() -> std::io::Result<SocketAddr> {
+    use std::sync::mpsc;
+    use std::sync::OnceLock;
+    static ADDR: OnceLock<SocketAddr> = OnceLock::new();
+    if let Some(a) = ADDR.get() {
+        return Ok(*a);
+    }
+    let (tx, rx) = mpsc::channel::<std::io::Result<SocketAddr>>();
+    std::thread::Builder::new()
+        .name("vindex-stage3-proxy".into())
+        .spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            };
+            rt.block_on(async move {
+                let listener = match TcpListener::bind("127.0.0.1:0").await {
+                    Ok(l) => l,
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                };
+                match listener.local_addr() {
+                    Ok(a) => {
+                        let _ = tx.send(Ok(a));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                }
+                loop {
+                    if let Ok((sock, _)) = listener.accept().await {
+                        tokio::spawn(async move {
+                            let _ =
+                                tokio::time::timeout(TUNNEL_TIMEOUT, handle_connect_noauth(sock))
+                                    .await;
+                        });
+                    }
+                }
+            });
+        })?;
+    let addr = rx
+        .recv()
+        .map_err(|_| std::io::Error::other("Stufe-3-Proxy-Thread beendete sich"))??;
+    let _ = ADDR.set(addr);
+    Ok(addr)
+}
+
+/// Wie [`handle_connect`], aber ohne Proxy-Auth (für den WebView) und mit Ziel-Port-
+/// Whitelist (80/443). Host wird über 1.1.1.1 aufgelöst und gegen [`crate::http::is_forbidden_ip`]
+/// geprüft; interne/loopback/link-local Ziele werden abgelehnt.
+async fn handle_connect_noauth(mut client: TcpStream) {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 1024];
+    loop {
+        match client.read(&mut tmp).await {
+            Ok(0) => return,
+            Ok(n) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() > 8192 {
+                    break;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let head = String::from_utf8_lossy(&buf);
+    let Some((host, port)) = parse_connect_target(&head) else {
+        let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+        return;
+    };
+    // Nur die üblichen Web-Ports — kein Tunnel zu beliebigen Diensten.
+    if port != 443 && port != 80 {
+        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        return;
+    }
+    let Some(ip) = resolve_safe(&host).await else {
+        let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+        return;
+    };
+    let mut upstream = match TcpStream::connect((ip, port)).await {
+        Ok(s) => s,
+        Err(_) => {
+            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+            return;
+        }
+    };
     if client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .await

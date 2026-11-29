@@ -13,6 +13,10 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 object Stage3WebView {
@@ -25,10 +29,30 @@ object Stage3WebView {
     private const val SETTLE_MS = 3000L
     // Harte Obergrenze fuer den ganzen Versuch.
     private const val WATCHDOG_MS = 45000L
+    // Zweite Schranke zur Rust-Obergrenze (MAX_HTML_BYTES): Ergebnis hart kappen.
+    private const val MAX_RESULT_CHARS = 16_000_000
 
     // Ergebnis zurueck in den Rust-Kern (callbackPtr = Box<oneshot::Sender>).
     @JvmStatic
     external fun nativeStage3Result(callbackPtr: Long, ok: Boolean, data: String)
+
+    // Leitet alle WebView-Requests ueber den lokalen 1.1.1.1-CONNECT-Proxy des Kerns
+    // (host:port). Prozessweit (ProxyController ist global) — unkritisch, weil die
+    // Main-UI nur ihr lokales Schema/CSP self laedt; localhost geht direkt.
+    @JvmStatic
+    fun setProxy(host: String, port: Int) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+        val cfg = ProxyConfig.Builder()
+            .addProxyRule("$host:$port")
+            .addBypassRule("127.0.0.1")
+            .addBypassRule("localhost")
+            .build()
+        try {
+            ProxyController.getInstance()
+                .setProxyOverride(cfg, Executors.newSingleThreadExecutor(), Runnable {})
+        } catch (_: Throwable) {
+        }
+    }
 
     @JvmStatic
     @SuppressLint("SetJavaScriptEnabled")
@@ -80,7 +104,8 @@ object Stage3WebView {
                     }
                     wv.evaluateJavascript(js) { raw ->
                         // evaluateJavascript liefert einen JSON-String-Literal (gequotet/escaped).
-                        val value = jsonUnquote(raw)
+                        var value = jsonUnquote(raw)
+                        if (value.length > MAX_RESULT_CHARS) value = value.substring(0, MAX_RESULT_CHARS)
                         finish(true, value)
                     }
                 }

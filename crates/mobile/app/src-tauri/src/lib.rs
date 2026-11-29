@@ -179,6 +179,39 @@ fn cache_stage3_class() {
     }
 }
 
+/// Leitet den System-WebView über den lokalen 1.1.1.1-CONNECT-Proxy (`127.0.0.1:port`)
+/// via `Stage3WebView.setProxy` — sonst scheitert Stufe 3 an den ISP-DNS-Sperren.
+#[cfg(target_os = "android")]
+fn set_webview_proxy(port: u16) {
+    use jni::objects::{JClass, JObject, JValue};
+    use jni::signature::RuntimeMethodSignature;
+    use jni::sys::jobject;
+    use std::sync::atomic::Ordering;
+    let class_ptr = STAGE3_CLASS_PTR.load(Ordering::SeqCst);
+    if class_ptr == 0 {
+        eprintln!("VINDEX: WebView-Proxy ohne gecachte Klasse");
+        return;
+    }
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let res: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
+        let class = unsafe { JClass::from_raw(env, class_ptr as jobject) };
+        let host: JObject = env.new_string("127.0.0.1")?.into();
+        let sig = RuntimeMethodSignature::from_str("(Ljava/lang/String;I)V")?;
+        env.call_static_method(
+            &class,
+            jni::jni_str!("setProxy"),
+            sig.method_signature(),
+            &[JValue::Object(&host), JValue::Int(port as i32)],
+        )?;
+        Ok(())
+    });
+    match res {
+        Ok(()) => eprintln!("VINDEX: WebView-Proxy gesetzt (127.0.0.1:{port})"),
+        Err(e) => eprintln!("VINDEX: WebView-Proxy Fehler: {e:?}"),
+    }
+}
+
 /// Anti-Bot Stufe 3 auf Android: statt obscura rendert der System-WebView die
 /// Challenge-Seite. Ruft die Kotlin-Seite (`Stage3WebView.fetch`) über JNI, die
 /// nach Netz-Ruhe `nativeStage3Result` zurückruft — hier über einen oneshot-Kanal
@@ -296,6 +329,12 @@ pub fn run() {
     #[cfg(target_os = "android")]
     {
         cache_stage3_class();
+        // Lokalen 1.1.1.1-CONNECT-Proxy starten und den WebView darüber leiten (sonst
+        // scheitert Stufe 3 am System-DNS / den ISP-Portal-Sperren).
+        match vindex_desktop::core::browser::start_stage3_proxy() {
+            Ok(addr) => set_webview_proxy(addr.port()),
+            Err(e) => eprintln!("VINDEX: Stufe-3-Proxy Start-Fehler: {e}"),
+        }
         vindex_desktop::core::browser::set_stage3_provider(Some(Box::new(|url, mode| {
             Box::pin(android_stage3(url, mode))
         })));
