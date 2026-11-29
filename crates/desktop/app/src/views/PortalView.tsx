@@ -105,6 +105,20 @@ const LABEL: Record<Portal, string> = {
   filmo: "filmo.to",
 };
 
+// A–Z-Sprungleiste: „#" fängt alles ab, was nicht mit A–Z beginnt (Zahlen, CJK, Symbole).
+const AZ_LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")];
+function initialOf(title: string): string {
+  const ch = title.trim().charAt(0).toUpperCase();
+  return ch >= "A" && ch <= "Z" ? ch : "#";
+}
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
 // Virtualisierung: nur die im Viewport sichtbaren Zeilen im DOM halten. OVERSCAN
 // rendert ein paar Zeilen über/unter dem Rand vor, damit das Lazy-Cover (300px
 // rootMargin in Cover.tsx) rechtzeitig zieht und beim Scrollen nichts blitzt.
@@ -173,6 +187,9 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
   const [filter, setFilter] = createSignal("");
   // Tastatur-Navigation: genau eine Karte ist tabbar (Roving-Tabindex), Pfeile bewegen den Fokus.
   const [rovingIdx, setRovingIdx] = createSignal(0);
+  // A–Z-Sprungleiste: aktiver (tabbarer) Buchstabe für Roving-Tabindex.
+  const [railActive, setRailActive] = createSignal("A");
+  let railEl: HTMLDivElement | undefined;
   // Mehrfachauswahl → Massen-Download (url → title).
   const [selectMode, setSelectMode] = createSignal(false);
   const [picked, setPicked] = createSignal<Map<string, string>>(new Map());
@@ -382,6 +399,81 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
       return;
     }
     gridNav(idx, e);
+  };
+
+  // --- Nach-oben-Knopf + A–Z-Sprungleiste -------------------------------
+  const scrollSmooth = (y: number) => {
+    const top = Math.max(0, y);
+    const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
+    if (scrollEl) scrollEl.scrollTo({ top, behavior });
+    else window.scrollTo({ top, behavior });
+  };
+  // Nach-oben-Knopf erst zeigen, wenn spürbar gescrollt wurde (> gut ein Viewport).
+  const showTop = createMemo(() => scrollTop() > Math.max(600, viewportH() * 1.2));
+  const scrollToTop = () => {
+    scrollSmooth(0);
+    setRovingIdx(0);
+  };
+  // Zeile eines Index oben im Viewport ausrichten (für die Buchstabensprünge).
+  const jumpToIndex = (idx: number) => {
+    const c = layout() === "grid" ? Math.max(1, cols()) : 1;
+    const row = Math.floor(idx / c);
+    scrollSmooth(gridTop() + row * rowH() - 8);
+    setRovingIdx(idx);
+  };
+
+  // Welche Anfangsbuchstaben kommen in der aktuellen Liste vor (für graue/aktive Buchstaben).
+  const initials = createMemo(() => {
+    const set = new Set<string>();
+    for (const h of visible()) set.add(initialOf(h.title));
+    return set;
+  });
+  // Sprungleiste nur bei alphabetischer Sortierung und erst ab einer Liste, die das lohnt.
+  const showRail = createMemo(
+    () => (sort() === "az" || sort() === "za") && visible().length > 40,
+  );
+  const enabledLetters = () => AZ_LETTERS.filter((l) => initials().has(l));
+  // Tabbar ist der aktive Buchstabe — oder, falls der gerade keinen Titel hat, der erste belegte.
+  const railTabbable = createMemo(() => {
+    const en = enabledLetters();
+    return en.includes(railActive()) ? railActive() : (en[0] ?? "");
+  });
+  // „Du bist hier": Anfangsbuchstabe des obersten sichtbaren Titels.
+  const curLetter = createMemo(() => {
+    const arr = visible();
+    if (!arr.length) return "";
+    return initialOf(arr[Math.min(win().start, arr.length - 1)].title);
+  });
+  const firstIndexFor = (letter: string): number => {
+    const arr = visible();
+    for (let i = 0; i < arr.length; i++) if (initialOf(arr[i].title) === letter) return i;
+    return -1;
+  };
+  const railJump = (letter: string) => {
+    const i = firstIndexFor(letter);
+    if (i >= 0) jumpToIndex(i);
+    setRailActive(letter);
+  };
+  const railKey = (letter: string, e: KeyboardEvent) => {
+    if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+      e.preventDefault();
+      railJump(letter);
+      return;
+    }
+    const en = enabledLetters();
+    let pos = en.indexOf(railTabbable());
+    if (e.key === "ArrowDown") pos += 1;
+    else if (e.key === "ArrowUp") pos -= 1;
+    else if (e.key === "Home") pos = 0;
+    else if (e.key === "End") pos = en.length - 1;
+    else return;
+    e.preventDefault();
+    if (pos < 0 || pos >= en.length) return;
+    const nl = en[pos];
+    setRailActive(nl);
+    requestAnimationFrame(() => {
+      (railEl?.querySelector(`[data-letter="${nl}"]`) as HTMLElement | null)?.focus();
+    });
   };
 
   const isMovie = () => props.portal === "filmo";
@@ -706,6 +798,49 @@ export function PortalView(props: { portal: Portal }): JSX.Element {
             </div>
           </Show>
           <div class="virt-pad" style={{ height: `${win().tail}px` }} />
+        </div>
+      </Show>
+
+      {/* Nach-oben-Knopf: taucht erst auf, wenn man weit gescrollt hat. */}
+      <Show when={showTop()}>
+        <button
+          class="to-top"
+          type="button"
+          aria-label={t("portal.to_top")}
+          title={t("portal.to_top")}
+          onClick={scrollToTop}
+        >
+          ↑
+        </button>
+      </Show>
+
+      {/* A–Z-Sprungleiste: direkt zum ersten Titel eines Anfangsbuchstabens. */}
+      <Show when={showRail()}>
+        <div
+          class="az-rail"
+          role="toolbar"
+          aria-orientation="vertical"
+          aria-label={t("portal.az_jump")}
+          ref={railEl}
+        >
+          <For each={AZ_LETTERS}>
+            {(letter) => (
+              <button
+                class="az-letter"
+                classList={{ cur: curLetter() === letter }}
+                type="button"
+                data-letter={letter}
+                disabled={!initials().has(letter)}
+                tabindex={letter === railTabbable() ? 0 : -1}
+                aria-label={t("portal.jump_to", { letter })}
+                onFocus={() => setRailActive(letter)}
+                onClick={() => railJump(letter)}
+                onKeyDown={(e) => railKey(letter, e)}
+              >
+                {letter}
+              </button>
+            )}
+          </For>
         </div>
       </Show>
     </div>

@@ -30,6 +30,9 @@ export const de: Record<string, string> = {
   "portal.src_db_title": "Aus lokalem Index",
   "portal.src_live_title": "Live vom Portal geladen",
   "portal.shown_of": "{n} von {total} gezeigt — scrolle für mehr.",
+  "portal.to_top": "Nach oben",
+  "portal.az_jump": "Alphabet-Sprungleiste",
+  "portal.jump_to": "Zu {letter} springen",
 };
 export const en: Record<string, string> = {
   "portal.titles": "{n} titles",
@@ -62,4 +65,7 @@ export const en: Record<string, string> = {
   "portal.src_db_title": "From local index",
   "portal.src_live_title": "Loaded live from the portal",
   "portal.shown_of": "{n} of {total} shown — scroll for more.",
+  "portal.to_top": "Back to top",
+  "portal.az_jump": "Alphabet jump bar",
+  "portal.jump_to": "Jump to {letter}",
 };
