@@ -70,6 +70,12 @@ export function indexInfo(): Promise<IndexInfo> {
   return invoke<IndexInfo>("index_info");
 }
 
+/** Lädt die neuesten Katalog-Snapshots aus der index-Daten-Release und ersetzt den
+ * lokalen Index. `updated` = ob sich etwas geändert hat. */
+export function indexUpdate(): Promise<{ updated: boolean }> {
+  return invoke<{ updated: boolean }>("index_update");
+}
+
 export interface AppSettings {
   download_path: string;
   language: string;

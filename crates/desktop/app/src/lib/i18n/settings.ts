@@ -31,6 +31,13 @@ export const de: Record<string, string> = {
   "settings.index.folder": "Ordner",
   "settings.index.missing": "nicht vorhanden",
   "settings.index.titles": "{n} Titel",
+  "settings.index.update": "Index aktualisieren",
+  "settings.index.updating": "lädt …",
+  "settings.index.updated": "Index aktualisiert.",
+  "settings.index.uptodate": "Index ist aktuell.",
+  "settings.index.updateFail": "Update fehlgeschlagen: {e}",
+  "settings.index.updateNote":
+    "Lädt die neuesten Katalog-Stände (neue Folgen/Titel) aus dem Daten-Release. Läuft auch beim Start automatisch.",
 
   "settings.privacy.title": "Privatsphäre",
   "settings.privacy.desc": "Inkognito schreibt in dieser Sitzung nichts mit.",
@@ -183,6 +190,13 @@ export const en: Record<string, string> = {
   "settings.index.folder": "Folder",
   "settings.index.missing": "not present",
   "settings.index.titles": "{n} titles",
+  "settings.index.update": "Update index",
+  "settings.index.updating": "loading …",
+  "settings.index.updated": "Index updated.",
+  "settings.index.uptodate": "Index is up to date.",
+  "settings.index.updateFail": "Update failed: {e}",
+  "settings.index.updateNote":
+    "Fetches the latest catalog state (new episodes/titles) from the data release. Also runs automatically at startup.",
 
   "settings.privacy.title": "Privacy",
   "settings.privacy.desc": "Incognito records nothing during this session.",

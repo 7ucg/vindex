@@ -1409,23 +1409,100 @@ fn setup_index(app: &tauri::App) {
     {
         return;
     }
-    let Some(src) = bundled_zst_dir(app) else {
-        tracing::info!("keine Index-Schnappschüsse gefunden — Facade bleibt live");
-        return;
-    };
     let Ok(base) = app.path().app_data_dir() else {
         tracing::warn!("app_data_dir nicht verfügbar — Index übersprungen");
         return;
     };
     let dest = base.join("index");
-    let (src_s, dest_s) = (src.to_string_lossy(), dest.to_string_lossy().into_owned());
-    match vindex_desktop::ensure_index_unpacked(&src_s, &dest_s) {
-        Ok(()) => {
-            std::env::set_var("VINDEX_INDEX_DIR", &dest_s);
-            tracing::info!("Index bereit in {dest_s}");
+    let dest_s = dest.to_string_lossy().into_owned();
+    let has_db = || {
+        ["aniworld", "serienstream", "filmo"]
+            .iter()
+            .any(|p| dest.join(format!("{p}.db")).is_file())
+    };
+    // Gebündelten Stand nur beim ERST-Seed entpacken. Existiert schon ein Index (geseedet
+    // oder per Daten-Release aktualisiert), NICHT überschreiben — Aktualität kommt über
+    // index_update; sonst würde der ältere Bundle-Stand den Download bei jedem Start zurücksetzen.
+    if !has_db() {
+        if let Some(src) = bundled_zst_dir(app) {
+            let src_s = src.to_string_lossy();
+            match vindex_desktop::ensure_index_unpacked(&src_s, &dest_s) {
+                Ok(()) => tracing::info!("Index-Erst-Seed in {dest_s}"),
+                Err(e) => tracing::warn!("Index entpacken fehlgeschlagen: {e}"),
+            }
+        } else {
+            tracing::info!("keine Index-Schnappschüsse gefunden — Facade bleibt live");
         }
-        Err(e) => tracing::warn!("Index entpacken fehlgeschlagen: {e}"),
     }
+    if has_db() {
+        std::env::set_var("VINDEX_INDEX_DIR", &dest_s);
+        tracing::info!("Index bereit in {dest_s}");
+    }
+}
+
+const INDEX_RELEASE_BASE: &str = "https://github.com/7ucg/vindex/releases/download/index";
+
+/// Lädt die neuesten Portal-Snapshots aus der rollierenden `index`-Daten-Release und
+/// ersetzt den lokalen Index (verifiziert + atomar über `ensure_unpacked`). `Ok(true)`,
+/// wenn etwas aktualisiert wurde, `Ok(false)`, wenn der lokale Stand schon aktuell ist.
+async fn fetch_index_update(dir: String) -> Result<bool, String> {
+    if dir.trim().is_empty() {
+        return Err("kein lokaler Index-Ordner".into());
+    }
+    let client = core::http::client().map_err(|e| e.to_string())?;
+    // Kleiner Zeitstempel zuerst — spart den großen Download, wenn nichts neu ist.
+    let remote = client
+        .get(format!("{INDEX_RELEASE_BASE}/updated.txt"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?
+        .trim()
+        .to_string();
+    let stamp_path = std::path::Path::new(&dir).join("release-updated.txt");
+    let local = std::fs::read_to_string(&stamp_path)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if !remote.is_empty() && remote == local {
+        return Ok(false);
+    }
+    let incoming = format!("{dir}-incoming");
+    std::fs::create_dir_all(&incoming).map_err(|e| e.to_string())?;
+    for portal in ["aniworld", "serienstream", "filmo"] {
+        let bytes = client
+            .get(format!("{INDEX_RELEASE_BASE}/{portal}.db.zst"))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .bytes()
+            .await
+            .map_err(|e| e.to_string())?;
+        std::fs::write(format!("{incoming}/{portal}.db.zst"), &bytes).map_err(|e| e.to_string())?;
+    }
+    // Verifiziert + atomar; ein kaputter/fremder Snapshot ersetzt nie eine intakte DB.
+    vindex_desktop::ensure_index_unpacked(&incoming, &dir).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&incoming);
+    let _ = std::fs::write(&stamp_path, &remote);
+    Ok(true)
+}
+
+/// Index auf Knopfdruck aktualisieren (Einstellungen → „Index aktualisieren").
+#[tauri::command]
+async fn index_update() -> Result<IndexUpdate, String> {
+    let updated = fetch_index_update(vindex_desktop::index_dir()).await?;
+    Ok(IndexUpdate { updated })
+}
+
+#[derive(serde::Serialize)]
+struct IndexUpdate {
+    updated: bool,
 }
 
 /// Ist der Autostart (Login) aktiviert?
@@ -1977,6 +2054,26 @@ pub fn run() {
             // und VINDEX_INDEX_DIR setzen, bevor das Backend das erste Mal liest.
             setup_index(app);
 
+            // Index im Hintergrund frisch halten: beim Start einmal gegen das Daten-Release
+            // prüfen und bei Bedarf aktualisieren (nicht-blockierend; discover liest pro
+            // Query frisch, der Tausch ist atomar). Scheitert es (offline), bleibt der Stand.
+            {
+                let dir = vindex_desktop::index_dir();
+                if !dir.trim().is_empty() {
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        match fetch_index_update(dir).await {
+                            Ok(true) => {
+                                tracing::info!("Index automatisch aktualisiert");
+                                let _ = handle.emit("index:updated", ());
+                            }
+                            Ok(false) => {}
+                            Err(e) => tracing::info!("Index-Auto-Update übersprungen: {e}"),
+                        }
+                    });
+                }
+            }
+
             let backend = Backend::new().map_err(|e| {
                 Box::<dyn std::error::Error>::from(format!("Backend-Init fehlgeschlagen: {e}"))
             })?;
@@ -2035,6 +2132,7 @@ pub fn run() {
             title_url_by_name,
             data_source,
             index_info,
+            index_update,
             seasons,
             episodes,
             resolve_playback,

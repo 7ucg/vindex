@@ -16,6 +16,7 @@ import {
   OBSCURA_BUNDLED,
   setProxy,
   indexInfo,
+  indexUpdate,
   checkUpdate,
   installUpdate,
   listSubscriptions,
@@ -100,7 +101,23 @@ function Section(props: { title: string; desc?: string; children: JSX.Element })
 export function Settings(): JSX.Element {
   const [settings] = createResource(appSettings);
   const [info] = createResource(appInfo);
-  const [idx] = createResource(indexInfo);
+  const [idx, { refetch: refetchIdx }] = createResource(indexInfo);
+  // Index-Update (Einstellungen → „Index aktualisieren").
+  const [idxBusy, setIdxBusy] = createSignal(false);
+  const [idxMsg, setIdxMsg] = createSignal<string | null>(null);
+  const updateIndex = async () => {
+    setIdxBusy(true);
+    setIdxMsg(t("settings.index.updating"));
+    try {
+      const r = await indexUpdate();
+      setIdxMsg(r.updated ? t("settings.index.updated") : t("settings.index.uptodate"));
+      if (r.updated) await refetchIdx();
+    } catch (e) {
+      setIdxMsg(t("settings.index.updateFail", { e: String(e) }));
+    } finally {
+      setIdxBusy(false);
+    }
+  };
   const PORTAL_LABEL: Record<string, string> = {
     aniworld: "aniworld.to",
     serienstream: "serienstream.to",
@@ -459,6 +476,17 @@ export function Settings(): JSX.Element {
             </>
           )}
         </Show>
+        <div class="controls" style={{ "margin-top": "12px" }}>
+          <button class="chip" disabled={idxBusy()} onClick={() => void updateIndex()}>
+            {idxBusy() ? t("settings.index.updating") : t("settings.index.update")}
+          </button>
+          <Show when={idxMsg()}>
+            <span class="sleep-label">{idxMsg()}</span>
+          </Show>
+        </div>
+        <p class="note" style={{ margin: "6px 0 0" }}>
+          {t("settings.index.updateNote")}
+        </p>
       </Section>
 
       <Section title={t("settings.privacy.title")} desc={t("settings.privacy.desc")}>
