@@ -37,7 +37,10 @@ cbc = { version = "0.1.2", features = ["alloc"] }
 aes-gcm = "0.10.3"
 sha2 = "0.10.9"
 getrandom = "0.2"
-hickory-resolver = "0.24"
+# DoH-Features (dns-over-https-rustls + webpki-roots): auf Android ist UDP/53 zu
+# externen Resolvern per EPERM gesperrt, der plain-53-Pfad schlaegt also fehl.
+# DoH zu 1.1.1.1 laeuft ueber TCP/443 und bleibt unblockbar (1.1.1.1-Invariante).
+hickory-resolver = { version = "0.24", features = ["dns-over-https-rustls", "webpki-roots"] }
 # Rate-Limiting / Retry
 governor = "0.10"
 backon = "1"

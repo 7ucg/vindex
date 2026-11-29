@@ -102,8 +102,30 @@ async fn title_meta(url: String, backend: tauri::State<'_, Backend>) -> Result<S
     Ok(m.description.unwrap_or_default())
 }
 
+/// Android: rustls-platform-verifier (von reqwest fürs TLS-Cert-Checking genutzt) einmalig
+/// mit dem JNI-Context initialisieren — sonst panict jeder HTTPS-Request. JavaVM + Context
+/// kommen aus `ndk_context` (von Tauris Android-Glue gesetzt, bevor run() läuft).
+#[cfg(target_os = "android")]
+fn init_android_tls() {
+    let ctx = ndk_context::android_context();
+    // JavaVM::from_raw ist in jni 0.22 infallibel; attach_current_thread ist callback-basiert.
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let raw_ctx = ctx.context();
+    let res: Result<(), jni::errors::Error> = vm.attach_current_thread(|env| {
+        let context = unsafe { jni::objects::JObject::from_raw(env, raw_ctx.cast()) };
+        rustls_platform_verifier::android::init_with_env(env, context)?;
+        Ok(())
+    });
+    match res {
+        Ok(()) => eprintln!("VINDEX: rustls-platform-verifier initialisiert"),
+        Err(e) => eprintln!("VINDEX: rustls android init Fehler: {e:?}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "android")]
+    init_android_tls();
     // Stufe 2 (TLS-Impersonate) an: auf Android gibt es kein .env, und mit nacktem reqwest
     // (Stufe 1) blockt die Portal-Anti-Bot. DNS bleibt im Kern fest auf 1.1.1.1.
     vindex_desktop::core::http::set_impersonate(true);

@@ -69,7 +69,23 @@ rust {
     rootDirRel = "../../../"
 }
 
+// rustls-platform-verifier: die Kotlin-Support-Komponente (Maven-Artefakt
+// rustls:rustls-platform-verifier) muss exakt zur Rust-Crate-Version passen. Die
+// steht als `rustls-platform-verifier-android` in der Cargo-Lockfile (hier relativ
+// zum app-Modul: ../../../Cargo.lock = src-tauri/Cargo.lock) — direkt auslesen und
+// in den Dependency-String setzen, so bleibt sie beim Crate-Update synchron.
+val rustlsVerifierVersion: String = run {
+    val lines = file("../../../Cargo.lock").readLines()
+    val i = lines.indexOfFirst { it.trim() == "name = \"rustls-platform-verifier-android\"" }
+    require(i >= 0) { "rustls-platform-verifier-android fehlt in Cargo.lock" }
+    lines.drop(i + 1).first { it.trimStart().startsWith("version = ") }
+        .substringAfter('"').substringBefore('"')
+}
+
 dependencies {
+    // Kotlin-Teil von rustls-platform-verifier; Version aus der Cargo-Lockfile.
+    // Maven-Group ist org.rustls (Pfad .../maven/org/rustls/...), nicht "rustls".
+    implementation("org.rustls:rustls-platform-verifier:$rustlsVerifierVersion")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")

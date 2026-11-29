@@ -14,6 +14,9 @@
         --safe-bottom: env(safe-area-inset-bottom, 0px);
       }
       * { box-sizing: border-box; }
+      /* hidden muss ID-Regeln schlagen (z.B. #detail{display:flex}), sonst liegt
+         das Overlay dauerhaft ueber der Ansicht. */
+      [hidden] { display: none !important; }
       body { margin: 0; background: var(--bg); color: var(--text);
         font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
       header {

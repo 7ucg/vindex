@@ -19,3 +19,5 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# rustls-platform-verifier: per JNI aufgerufen, fuer Proguard unsichtbar -> behalten.
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }

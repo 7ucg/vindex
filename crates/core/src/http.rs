@@ -234,6 +234,13 @@ pub(crate) fn upstream_resolver() -> &'static hickory_resolver::TokioAsyncResolv
     static R: OnceLock<hickory_resolver::TokioAsyncResolver> = OnceLock::new();
     R.get_or_init(|| {
         use hickory_resolver::config::{NameServerConfigGroup, ResolverConfig, ResolverOpts};
+        // Android sperrt App-UDP an externe Resolver (sendto 1.1.1.1:53 → EPERM),
+        // der plain-53-Pfad failt also jeden frischen Lookup. DoH über TCP/443
+        // bleibt unblockbar und hält die 1.1.1.1-Invariante. VINDEX_DNS (plain-IPs)
+        // wird hier bewusst ignoriert, weil Custom-IPs kein DoH-Zertifikat hätten.
+        #[cfg(target_os = "android")]
+        let group = NameServerConfigGroup::cloudflare_https();
+        #[cfg(not(target_os = "android"))]
         let group = match std::env::var("VINDEX_DNS") {
             Ok(v) => {
                 // Nur öffentliche Resolver-IPs zulassen: ein privater/loopback DNS
