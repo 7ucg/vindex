@@ -21,15 +21,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: flatpak + offizieller Builder
+      - name: flatpak + Runtime + offizieller Builder
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y flatpak
+          sudo apt-get install -y flatpak dbus-x11
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          # Aktueller Builder als Flatpak (bringt appstreamcli compose mit) — der apt-Builder
-          # ruft das veraltete appstream-compose auf und schlägt fehl.
-          flatpak install --user -y flathub org.flatpak.Builder
+          # Runtime/SDK + Builder explizit installieren. Der Builder darf das NICHT selbst per
+          # --install-deps-from tun: sein internes `flatpak install` scheitert headless an D-Bus.
+          flatpak install --user -y flathub \
+            org.gnome.Platform//47 org.gnome.Sdk//47 org.flatpak.Builder
 
       - name: .deb aus dem Release holen
         env:
@@ -53,8 +54,12 @@ jobs:
         run: |
           set -euo pipefail
           cd crates/desktop/app/flatpak
-          flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean --repo=repo build-dir to.vindex.desktop.yml
-          flatpak build-bundle repo "vindex-${TAG}-x86_64.flatpak" to.vindex.desktop --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          # flatpak run braucht eine Session-Bus — headless per dbus-run-session bereitstellen.
+          dbus-run-session -- bash -euo pipefail -c '
+            flatpak run org.flatpak.Builder --user --force-clean --repo=repo build-dir to.vindex.desktop.yml
+            flatpak build-bundle repo "vindex-${TAG}-x86_64.flatpak" to.vindex.desktop \
+              --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          '
           ls -la *.flatpak
 
       - name: Bundle ans Release hängen
