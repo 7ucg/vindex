@@ -1,0 +1,99 @@
+name: index
+
+# Hält den Katalog-Index frisch: crawlt die drei Portale inkrementell und legt die
+# komprimierten Snapshots in eine rollierende „index"-Release, aus der die Desktop-App
+# ihr Index-Update zieht. Inkrementell (refresh-days) — nicht jedes Mal alles neu.
+# Baseline ist der vorige Release-Stand, beim ersten Lauf der committete Stand im Repo.
+on:
+  schedule:
+    - cron: "0 4 * * *" # täglich 04:00 UTC
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Nur N Titel pro Portal (leer = voll; zum Pipeline-Test)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: index
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          save-if: ${{ github.event_name == 'schedule' }}
+
+      - name: CLI bauen (webkit-frei)
+        run: cargo build --release --bin vindex
+
+      - name: obscura bauen (gepinnter Commit)
+        run: |
+          set -euo pipefail
+          cargo install --git https://github.com/h4ckf0r0day/obscura \
+            --rev efe1c95962b33935fe9c53851566211074efe147 --locked \
+            obscura-cli --root "$PWD/obscura-install"
+
+      - name: Baseline holen (vorige Release-Snapshots, sonst committeter Stand)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -u
+          mkdir -p index
+          for p in aniworld serienstream filmo; do
+            if gh release download index --repo "$REPO" --pattern "$p.db.zst" --dir index --clobber 2>/dev/null; then
+              echo "$p: vorigen Release-Snapshot als Baseline"
+            else
+              echo "$p: kein Release-Asset, nutze committeten Stand"
+            fi
+          done
+          ls -la index
+
+      - name: Inkrementell crawlen
+        env:
+          VINDEX_IMPERSONATE: "1"
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          set -eu
+          export VINDEX_OBSCURA="$PWD/obscura-install/bin/obscura"
+          BIN=target/release/vindex
+          # Snapshots in die Arbeits-DB zusammenführen.
+          "$BIN" index import --dir index
+          # Inkrementell crawlen (neue Titel + Titel, die älter als 7 Tage sind).
+          LIMARG=""
+          if [ -n "${LIMIT}" ]; then
+            case "$LIMIT" in *[!0-9]*) LIMIT=5 ;; esac
+            LIMARG="--limit $LIMIT"
+          fi
+          "$BIN" index build --portal all --dir index --refresh-days 7 --concurrency 12 --delay-ms 150 $LIMARG
+          # Frische Snapshots schreiben.
+          "$BIN" index export --dir index
+          "$BIN" index stats --dir index | tee index/stats.txt
+          date -u +%Y-%m-%dT%H:%M:%SZ > index/updated.txt
+
+      - name: Rollierende index-Release aktualisieren
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release view index --repo "$REPO" >/dev/null 2>&1 || \
+            gh release create index --repo "$REPO" --latest=false \
+              --title "Katalog-Index (rollierend)" \
+              --notes "Automatisch gecrawlte Portal-Kataloge. Die Desktop-App lädt hieraus ihr Index-Update."
+          gh release upload index --repo "$REPO" --clobber \
+            index/aniworld.db.zst index/serienstream.db.zst index/filmo.db.zst \
+            index/updated.txt index/stats.txt
