@@ -268,6 +268,58 @@ fn fg_download_stop() {
     });
 }
 
+/// Exportiert die fertige Datei ins öffentliche `Movies/vindex` (MediaStore,
+/// `DownloadExport.toMovies`). `true` bei Erfolg. Android-only.
+#[cfg(target_os = "android")]
+fn export_to_movies(src_path: &str, display_name: &str) -> bool {
+    use jni::objects::{JClass, JObject, JValue};
+    use jni::signature::RuntimeMethodSignature;
+    use jni::sys::jobject;
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
+    let raw_ctx = ctx.context();
+    let res: Result<bool, jni::errors::Error> = vm.attach_current_thread(|env| {
+        let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
+        let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
+        let loader = env
+            .call_method(
+                &context,
+                jni::jni_str!("getClassLoader"),
+                gcl.method_signature(),
+                &[],
+            )?
+            .l()?;
+        let cname: JObject = env.new_string("to.vindex.mobile.DownloadExport")?.into();
+        let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
+        let class_obj = env
+            .call_method(
+                &loader,
+                jni::jni_str!("loadClass"),
+                lc.method_signature(),
+                &[JValue::Object(&cname)],
+            )?
+            .l()?;
+        let class = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
+        let jsrc: JObject = env.new_string(src_path)?.into();
+        let jname: JObject = env.new_string(display_name)?.into();
+        let sig = RuntimeMethodSignature::from_str(
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z",
+        )?;
+        env.call_static_method(
+            &class,
+            jni::jni_str!("toMovies"),
+            sig.method_signature(),
+            &[
+                JValue::Object(&context),
+                JValue::Object(&jsrc),
+                JValue::Object(&jname),
+            ],
+        )?
+        .z()
+    });
+    res.unwrap_or(false)
+}
+
 /// Lädt eine Episode/einen Film herunter (derselbe Kern-Pfad wie Desktop:
 /// resolve + nativer HLS, ffmpeg-frei). Zielordner vorerst app-privat (SAF folgt).
 /// Fortschritt geht als `download:progress`-Event ans Frontend. Gibt den Zielpfad zurück.
@@ -393,6 +445,16 @@ async fn download(
     #[cfg(target_os = "android")]
     fg_download_stop();
     let path = result.map_err(|e| e.to_string())?;
+    // Ins öffentliche Movies/vindex exportieren (sichtbar in Dateimanager/Galerie);
+    // klappt das, die app-private Kopie löschen.
+    #[cfg(target_os = "android")]
+    {
+        let name = format!("{marker}.mkv");
+        if export_to_movies(&path.to_string_lossy(), &name) {
+            let _ = std::fs::remove_file(&path);
+            return Ok(format!("Movies/vindex/{name}"));
+        }
+    }
     Ok(path.to_string_lossy().into_owned())
 }
 
