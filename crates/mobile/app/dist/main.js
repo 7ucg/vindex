@@ -402,6 +402,11 @@ window.addEventListener("resize", () => {
 
 async function loadCatalog(p) {
   portal = p;
+  try {
+    localStorage.setItem("vindex:lastportal", p);
+  } catch (_) {
+    /* egal */
+  }
   qEl.value = "";
   navBtns.forEach((b) => b.classList.toggle("on", b.dataset.portal === p));
   resetFiltersFor(p);
@@ -718,10 +723,6 @@ async function loadHome(btn) {
     .map((r) => ({ ...r, meta: cw[r.url] || null }))
     .sort((a, b) => (b.meta?.ts || 0) - (a.meta?.ts || 0));
   const wl = Object.values(readWL()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
-  if (!cont.length && !wl.length) {
-    setStatus("Noch nichts hier. Spiel eine Folge an oder merke dir Titel mit ☆.");
-    return;
-  }
   const sec = (text) => {
     const h = document.createElement("div");
     h.className = "sec";
@@ -777,8 +778,53 @@ async function loadHome(btn) {
       frag.append(card);
     }
   }
-  gridEl.append(frag);
-  setStatus("");
+  const hasOwn = cont.length || wl.length;
+  if (hasOwn) {
+    gridEl.append(frag);
+    setStatus("");
+  } else {
+    setStatus("Lade …");
+  }
+  // Entdecken: neueste Titel des zuletzt gebrowsten Portals (index-basiert, schnell).
+  let lp = "aniworld";
+  try {
+    lp = localStorage.getItem("vindex:lastportal") || "aniworld";
+  } catch (_) {
+    /* Default */
+  }
+  const emptyHint = "Noch nichts hier. Spiel eine Folge an oder merke dir Titel mit ☆.";
+  try {
+    const neu = await invoke("discover", { portal: lp, sort: "newest" });
+    // Inzwischen weggewechselt? Dann nichts anhängen.
+    if (!homeBtn || !homeBtn.classList.contains("on")) return;
+    const list = (neu || []).slice(0, 12);
+    if (list.length) {
+      const f2 = document.createDocumentFragment();
+      f2.append(sec(`Neu bei ${PORTALS[lp] || lp}`));
+      for (const h of list) {
+        const title = cleanTitle(h.title);
+        const card = document.createElement("div");
+        card.className = "card";
+        card.dataset.url = h.url;
+        coverObserver.observe(card);
+        const t = document.createElement("div");
+        t.className = "t";
+        t.textContent = title;
+        const s = document.createElement("div");
+        s.className = "s";
+        s.textContent = PORTALS[lp] || lp;
+        card.append(t, s);
+        card.addEventListener("click", () => openDetail(h.url, title));
+        f2.append(card);
+      }
+      gridEl.append(f2);
+      setStatus("");
+    } else if (!hasOwn) {
+      setStatus(emptyHint);
+    }
+  } catch (_) {
+    if (!hasOwn) setStatus(emptyHint);
+  }
 }
 
 // Bibliothek: heruntergeladene Dateien (Movies/vindex) listen und offline abspielen.
