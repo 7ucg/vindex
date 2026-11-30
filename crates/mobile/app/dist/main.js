@@ -62,6 +62,35 @@ function prettySlug(epUrl) {
   }
 }
 
+// ---- Merkliste (Watchlist) ---------------------------------------------------
+// Rein lokal (localStorage): Titel-URL → {title, portal, ts}. Stern in der Detail-
+// ansicht schaltet um; die Home-Reihe zeigt die gemerkten Titel.
+const WL_KEY = "vindex:wl";
+function readWL() {
+  try {
+    return JSON.parse(localStorage.getItem(WL_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function writeWL(m) {
+  try {
+    localStorage.setItem(WL_KEY, JSON.stringify(m));
+  } catch {
+    /* gesperrt — Merkliste dann flüchtig */
+  }
+}
+function wlHas(url) {
+  return !!readWL()[url];
+}
+function wlToggle(url, title, portalLabel) {
+  const m = readWL();
+  if (m[url]) delete m[url];
+  else m[url] = { title: title || prettySlug(url), titleUrl: url, portal: portalLabel || "", ts: Date.now() };
+  writeWL(m);
+  return !!m[url];
+}
+
 const statusEl = document.getElementById("status");
 const gridEl = document.getElementById("grid");
 const qEl = document.getElementById("q");
@@ -396,6 +425,7 @@ async function doSearch(kw) {
 // ---- Detail (Titel → Staffeln → Folgen) --------------------------------------
 const detailEl = document.getElementById("detail");
 const dtitleEl = document.getElementById("dtitle");
+const dstarEl = document.getElementById("dstar");
 const ddescEl = document.getElementById("ddesc");
 const dseasonsEl = document.getElementById("dseasons");
 const depsEl = document.getElementById("deps");
@@ -560,6 +590,8 @@ async function playEpisode(e, badge) {
 async function openDetail(url, title) {
   curUrl = url;
   dtitleEl.textContent = title;
+  dstarEl.classList.toggle("on", wlHas(url));
+  dstarEl.textContent = wlHas(url) ? "★" : "☆";
   ddescEl.textContent = "";
   dseasonsEl.replaceChildren();
   depsEl.replaceChildren();
@@ -591,6 +623,12 @@ document.getElementById("dback").addEventListener("click", () => {
   detailEl.hidden = true;
   curUrl = null;
 });
+dstarEl.addEventListener("click", () => {
+  if (!curUrl) return;
+  const on = wlToggle(curUrl, dtitleEl.textContent, PORTALS[portal]);
+  dstarEl.classList.toggle("on", on);
+  dstarEl.textContent = on ? "★" : "☆";
+});
 
 // Home „Weiterschauen": offene Folgen (resume_list) mit lokalen Metadaten, zuletzt
 // gespielte zuerst. Tap setzt die Wiedergabe an der gemerkten Position fort.
@@ -612,39 +650,71 @@ async function loadHome(btn) {
     /* keine/leer */
   }
   const cw = readCW();
-  const items = resume
+  const cont = resume
     // Nur echte Portal-Episoden/Filme — Offline-Datei-Resumes (content://) gehören in
     // die Bibliothek, nicht ins Weiterschauen.
     .filter((r) => /^https?:\/\//.test(r.url || ""))
     .map((r) => ({ ...r, meta: cw[r.url] || null }))
     .sort((a, b) => (b.meta?.ts || 0) - (a.meta?.ts || 0));
-  if (!items.length) {
-    setStatus("Noch nichts angefangen. Spiel eine Folge an — sie erscheint hier zum Weiterschauen.");
+  const wl = Object.values(readWL()).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  if (!cont.length && !wl.length) {
+    setStatus("Noch nichts hier. Spiel eine Folge an oder merke dir Titel mit ☆.");
     return;
   }
+  const sec = (text) => {
+    const h = document.createElement("div");
+    h.className = "sec";
+    h.textContent = text;
+    return h;
+  };
   const frag = document.createDocumentFragment();
-  for (const it of items) {
-    const meta = it.meta;
-    const tUrl = (meta && meta.titleUrl) || deriveTitleUrl(it.url);
-    const card = document.createElement("div");
-    card.className = "card";
-    if (tUrl) {
-      card.dataset.url = tUrl;
-      coverObserver.observe(card);
+  // Weiterschauen
+  if (cont.length) {
+    frag.append(sec("Weiterschauen"));
+    for (const it of cont) {
+      const meta = it.meta;
+      const tUrl = (meta && meta.titleUrl) || deriveTitleUrl(it.url);
+      const card = document.createElement("div");
+      card.className = "card";
+      if (tUrl) {
+        card.dataset.url = tUrl;
+        coverObserver.observe(card);
+      }
+      const t = document.createElement("div");
+      t.className = "t";
+      t.textContent = (meta && meta.title) || prettySlug(it.url);
+      const s = document.createElement("div");
+      s.className = "s";
+      const lbl = meta && meta.label ? meta.label + " · " : "";
+      s.textContent = `${lbl}ab ${fmtTime(it.pos)}`;
+      card.append(t, s);
+      card.addEventListener("click", () => {
+        const e = { url: it.url, season: (meta && meta.season) || 0, episode: (meta && meta.episode) || 0 };
+        playEpisode(e, s);
+      });
+      frag.append(card);
     }
-    const t = document.createElement("div");
-    t.className = "t";
-    t.textContent = (meta && meta.title) || prettySlug(it.url);
-    const s = document.createElement("div");
-    s.className = "s";
-    const lbl = meta && meta.label ? meta.label + " · " : "";
-    s.textContent = `${lbl}ab ${fmtTime(it.pos)}`;
-    card.append(t, s);
-    card.addEventListener("click", () => {
-      const e = { url: it.url, season: (meta && meta.season) || 0, episode: (meta && meta.episode) || 0 };
-      playEpisode(e, s);
-    });
-    frag.append(card);
+  }
+  // Merkliste
+  if (wl.length) {
+    frag.append(sec("Merkliste"));
+    for (const it of wl) {
+      const card = document.createElement("div");
+      card.className = "card";
+      if (it.titleUrl) {
+        card.dataset.url = it.titleUrl;
+        coverObserver.observe(card);
+      }
+      const t = document.createElement("div");
+      t.className = "t";
+      t.textContent = it.title || prettySlug(it.titleUrl || "");
+      const s = document.createElement("div");
+      s.className = "s";
+      s.textContent = it.portal || "gemerkt";
+      card.append(t, s);
+      card.addEventListener("click", () => openDetail(it.titleUrl, it.title || prettySlug(it.titleUrl || "")));
+      frag.append(card);
+    }
   }
   gridEl.append(frag);
   setStatus("");

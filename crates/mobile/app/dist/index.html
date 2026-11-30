@@ -101,7 +101,14 @@
       }
       #detail .back { border: 0; background: var(--surface2); color: var(--text);
         width: 40px; height: 40px; border-radius: 12px; font-size: 20px; flex: none; }
-      #detail .dtitle { font-weight: 700; font-size: 16px; line-height: 1.2; }
+      #detail .dtitle { font-weight: 700; font-size: 16px; line-height: 1.2; flex: 1; min-width: 0; }
+      #detail .dstar { border: 0; background: var(--surface2); color: var(--muted);
+        width: 40px; height: 40px; border-radius: 12px; font-size: 20px; flex: none; }
+      #detail .dstar.on { color: #ffd24a; }
+      /* Abschnittsüberschrift im Home-Grid (spannt alle Spalten). */
+      .sec { grid-column: 1 / -1; color: var(--muted); font-size: 13px; font-weight: 700;
+        margin: 8px 2px 0; }
+      .sec:first-child { margin-top: 0; }
       #detail .dbody { overflow-y: auto; padding: 14px 14px calc(20px + var(--safe-bottom)); }
       #detail .desc { color: var(--muted); font-size: 13.5px; line-height: 1.5; margin: 0 0 14px; }
       #detail .seasons { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; }
@@ -197,6 +204,7 @@
       <div class="dhead">
         <button class="back" id="dback" aria-label="Zurück">‹</button>
         <div class="dtitle" id="dtitle"></div>
+        <button class="dstar" id="dstar" aria-label="Merken">☆</button>
       </div>
       <div class="dbody">
         <p class="desc" id="ddesc"></p>
