@@ -91,6 +91,71 @@ function wlToggle(url, title, portalLabel) {
   return !!m[url];
 }
 
+// ---- Sammlungen (benannte Titel-Gruppen, lokal) ------------------------------
+const COLL_KEY = "vindex:collections";
+function readColl() {
+  try {
+    const a = JSON.parse(localStorage.getItem(COLL_KEY) || "[]");
+    return Array.isArray(a) ? a : [];
+  } catch {
+    return [];
+  }
+}
+function writeColl(a) {
+  try {
+    localStorage.setItem(COLL_KEY, JSON.stringify(a));
+  } catch {
+    /* egal */
+  }
+}
+function collHas(name, url) {
+  const c = readColl().find((x) => x.name === name);
+  return !!(c && c.items.some((it) => it.url === url));
+}
+function collToggle(name, url, title) {
+  const a = readColl();
+  let c = a.find((x) => x.name === name);
+  if (!c) {
+    c = { name, items: [] };
+    a.push(c);
+  }
+  const i = c.items.findIndex((it) => it.url === url);
+  if (i >= 0) c.items.splice(i, 1);
+  else c.items.push({ url, title: title || prettySlug(url), ts: Date.now() });
+  writeColl(a);
+}
+const dcollEl = document.getElementById("dcoll");
+const dcollpanelEl = document.getElementById("dcollpanel");
+const collchipsEl = document.getElementById("collchips");
+const collnameEl = document.getElementById("collname");
+const collcreateEl = document.getElementById("collcreate");
+function renderCollChips() {
+  collchipsEl.replaceChildren();
+  for (const c of readColl()) {
+    const b = document.createElement("button");
+    b.textContent = c.name;
+    if (collHas(c.name, curUrl)) b.classList.add("on");
+    b.addEventListener("click", () => {
+      if (!curUrl) return;
+      collToggle(c.name, curUrl, dtitleEl.textContent);
+      renderCollChips();
+    });
+    collchipsEl.append(b);
+  }
+}
+dcollEl.addEventListener("click", () => {
+  const show = dcollpanelEl.hidden;
+  dcollpanelEl.hidden = !show;
+  if (show) renderCollChips();
+});
+collcreateEl.addEventListener("click", () => {
+  const name = (collnameEl.value || "").trim().slice(0, 40);
+  if (!name || !curUrl) return;
+  collToggle(name, curUrl, dtitleEl.textContent);
+  collnameEl.value = "";
+  renderCollChips();
+});
+
 const statusEl = document.getElementById("status");
 const gridEl = document.getElementById("grid");
 const qEl = document.getElementById("q");
@@ -734,6 +799,7 @@ async function openDetail(url, title) {
   dtitleEl.textContent = title;
   dstarEl.classList.toggle("on", wlHas(url));
   dstarEl.textContent = wlHas(url) ? "★" : "☆";
+  dcollpanelEl.hidden = true;
   dmetaEl.textContent = "";
   ddescEl.textContent = "";
   curLang = null;
@@ -982,7 +1048,29 @@ async function loadHome(btn) {
       frag.append(card);
     }
   }
-  const hasOwn = cont.length || wl.length || hist.length;
+  // Sammlungen (benannte Gruppen) als eigene Abschnitte.
+  const colls = readColl().filter((c) => c.items && c.items.length);
+  for (const c of colls) {
+    frag.append(sec("📁 " + c.name));
+    for (const it of [...c.items].sort((a, b) => (b.ts || 0) - (a.ts || 0))) {
+      const card = document.createElement("div");
+      card.className = "card";
+      if (it.url) {
+        card.dataset.url = it.url;
+        coverObserver.observe(card);
+      }
+      const t = document.createElement("div");
+      t.className = "t";
+      t.textContent = it.title || prettySlug(it.url || "");
+      const s = document.createElement("div");
+      s.className = "s";
+      s.textContent = c.name;
+      card.append(t, s);
+      card.addEventListener("click", () => openDetail(it.url, it.title || prettySlug(it.url || "")));
+      frag.append(card);
+    }
+  }
+  const hasOwn = cont.length || wl.length || hist.length || colls.length;
   if (hasOwn) {
     gridEl.append(frag);
     setStatus("");
