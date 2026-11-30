@@ -143,6 +143,13 @@ fn set_subscriptions(json: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Säubert einen Titel, bevor er in eine System-Notification geht: Steuerzeichen/Zeilen-
+/// umbrüche entfernen und auf 80 Zeichen kürzen (Notification-Spoofing verhindern).
+fn clean_title_for_notif(s: &str) -> String {
+    let cleaned: String = s.chars().filter(|c| !c.is_control()).collect();
+    cleaned.trim().chars().take(80).collect()
+}
+
 /// Prüft die gespeicherten Abos auf neue Folgen (index-basiert), aktualisiert den
 /// Stand und zeigt bei Treffern eine Notification. Gibt die Titel mit neuen Folgen zurück.
 #[tauri::command]
@@ -192,7 +199,7 @@ async fn run_sub_check(backend: tauri::State<'_, Backend>) -> Result<Vec<String>
         }
         let effective = if total > 0 { total } else { baseline };
         if total > baseline {
-            new_titles.push(title.clone());
+            new_titles.push(clean_title_for_notif(&title));
         }
         new_map.insert(
             url,
@@ -212,7 +219,17 @@ async fn run_sub_check(backend: tauri::State<'_, Backend>) -> Result<Vec<String>
             AppRet::Void,
         );
         if !new_titles.is_empty() {
-            let text = new_titles.join(", ");
+            // Höchstens 5 Titel nennen, Rest als „und N weitere"; Gesamtlänge gedeckelt.
+            let shown: Vec<&String> = new_titles.iter().take(5).collect();
+            let mut text = shown
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if new_titles.len() > 5 {
+                text.push_str(&format!(" und {} weitere", new_titles.len() - 5));
+            }
+            let text: String = text.chars().take(200).collect();
             let _ = call_app_static(
                 "to.vindex.mobile.Notify",
                 true,
