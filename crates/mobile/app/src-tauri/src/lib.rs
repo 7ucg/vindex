@@ -449,6 +449,19 @@ fn fg_download_stop() {
     });
 }
 
+/// Abschluss-Notification nach erfolgreichem Download (`DownloadService.complete`).
+#[cfg(target_os = "android")]
+fn fg_download_complete(text: &str) {
+    let _ = call_app_static(
+        "to.vindex.mobile.DownloadService",
+        true,
+        "complete",
+        "(Landroid/content/Context;Ljava/lang/String;)V",
+        &[text],
+        AppRet::Void,
+    );
+}
+
 /// Exportiert die fertige Datei ins öffentliche `Movies/vindex` (MediaStore,
 /// `DownloadExport.toMovies`). `true` bei Erfolg. Android-only.
 #[cfg(target_os = "android")]
@@ -756,6 +769,9 @@ async fn download(
     #[cfg(target_os = "android")]
     fg_download_stop();
     let path = result.map_err(|e| e.to_string())?;
+    // Erfolgreich geladen → Abschluss-Notification (nützlich bei Hintergrund-Downloads).
+    #[cfg(target_os = "android")]
+    fg_download_complete(&marker);
     // Zielordner-Export: ist ein eigener SAF-Ordner gesetzt, kommt die Datei dort hin
     // (privat, nutzergewählt); sonst ins öffentliche Movies/vindex (sichtbar in
     // Dateimanager/Galerie). Klappt der Export, die app-private Kopie löschen.

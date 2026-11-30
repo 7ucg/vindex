@@ -73,6 +73,26 @@ class DownloadService : Service() {
             }
         }
 
+        const val DONE_ID = 43
+
+        // Nach erfolgreichem Download eine abschließende (nicht-laufende) Notification zeigen —
+        // praktisch, wenn der Nutzer die App während des Downloads verlassen hat.
+        @JvmStatic
+        fun complete(ctx: Context, text: String) {
+            ensureChannel(ctx)
+            try {
+                val n = NotificationCompat.Builder(ctx, CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("Download fertig")
+                    .setContentText(text)
+                    .setAutoCancel(true)
+                    .setOngoing(false)
+                    .build()
+                ctx.getSystemService(NotificationManager::class.java).notify(DONE_ID, n)
+            } catch (_: Throwable) {
+            }
+        }
+
         @JvmStatic
         fun stop(ctx: Context) {
             try {
