@@ -50,14 +50,23 @@
       main { padding: 12px 12px calc(84px + var(--safe-bottom)); min-height: 60dvh; }
       #status { color: var(--muted); padding: 24px 8px; text-align: center; }
       .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+      /* Virtualisiertes Grid: Außencontainer ist nur ein Höhen-Platzhalter, das sichtbare
+         Fenster (.vwin) liegt absolut am berechneten Zeilen-Offset. */
+      .virt { display: block; position: relative; }
+      .vwin {
+        position: absolute; left: 0; right: 0; top: 0;
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px;
+      }
       .card {
         background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
-        padding: 12px; min-height: 92px; display: flex; flex-direction: column; justify-content: flex-end;
+        padding: 12px; display: flex; flex-direction: column; justify-content: flex-end;
         position: relative; overflow: hidden; background-size: cover; background-position: center;
+        /* Einheitliches Poster-Format 2:3 → stabile Zeilenhöhe für die Virtualisierung
+           (auch Text-Karten ohne geladenes Cover). */
+        aspect-ratio: 2 / 3;
       }
       .card:active { filter: brightness(0.85); }
-      /* Mit Poster: Aspect-Ratio 2:3, Text unten auf dunklem Verlauf lesbar. */
-      .card.has-cover { aspect-ratio: 2 / 3; min-height: 0; border-color: transparent; }
+      .card.has-cover { border-color: transparent; }
       .card.has-cover::after {
         content: ""; position: absolute; inset: 0;
         background: linear-gradient(transparent 45%, rgba(0,0,0,.82));

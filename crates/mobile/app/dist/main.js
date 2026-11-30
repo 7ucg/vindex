@@ -3,7 +3,6 @@
 // (kommt später); begrenzt die Darstellung, damit tausende Treffer flüssig bleiben.
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const PORTALS = { aniworld: "aniworld.to", serienstream: "serienstream.to", filmo: "filmo.to" };
-const MAX_RENDER = 400;
 
 const statusEl = document.getElementById("status");
 const gridEl = document.getElementById("grid");
@@ -178,39 +177,141 @@ function cleanTitle(s) {
   return s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// ---- Virtualisiertes Grid -----------------------------------------------------
+// Nur die sichtbaren Zeilen (+ Overscan) liegen im DOM — so bleiben auch die vollen
+// Kataloge (bis ~11k Titel) flüssig. Fenster-Mathematik portiert aus dem Desktop-vgrid.
+const VGAP = 10,
+  VMINCOL = 120,
+  VOVERSCAN = 3;
+let allHits = [];
+let curLabel = "";
+let vcols = 0,
+  vrowH = 0,
+  vgridTop = 0;
+let vPrevStart = -1,
+  vPrevEnd = -1;
+let vwinEl = null;
+
+function computeWindow(count, cols, rowH, scrollTop, gridTop, viewportH, overscan) {
+  const c = cols || 1;
+  if (rowH <= 0 || count === 0) return { start: 0, end: count, pad: 0 };
+  const rows = Math.ceil(count / c);
+  const firstRow = Math.floor((scrollTop - gridTop) / rowH);
+  const startRow = Math.min(Math.max(0, firstRow - overscan), Math.max(0, rows - 1));
+  const rowsInView = Math.ceil((viewportH || 1) / rowH);
+  const endRow = Math.min(rows, startRow + rowsInView + overscan * 2);
+  return { start: startRow * c, end: Math.min(count, endRow * c), pad: startRow * rowH };
+}
+
+// Spaltenzahl + Zeilenhöhe aus der Containerbreite (gleiche Formel wie das CSS-auto-fill).
+function measureV() {
+  const w = gridEl.clientWidth;
+  if (w <= 0) {
+    vcols = 0;
+    vrowH = 0;
+    return;
+  }
+  vcols = Math.max(1, Math.floor((w + VGAP) / (VMINCOL + VGAP)));
+  const cardW = (w - (vcols - 1) * VGAP) / vcols;
+  vrowH = cardW * 1.5 + VGAP; // Karten im Poster-Format 2:3 → Höhe = Breite × 1.5
+  vgridTop = gridEl.getBoundingClientRect().top + window.scrollY;
+}
+
+function buildCard(h) {
+  const title = cleanTitle(h.title);
+  const card = document.createElement("div");
+  card.className = "card";
+  card.dataset.url = h.url;
+  const t = document.createElement("div");
+  t.className = "t";
+  t.textContent = title;
+  const s = document.createElement("div");
+  s.className = "s";
+  s.textContent = curLabel;
+  card.append(t, s);
+  card.addEventListener("click", () => openDetail(h.url, title));
+  coverObserver.observe(card);
+  return card;
+}
+
+function setGridHeight() {
+  const rows = Math.ceil((allHits.length || 0) / (vcols || 1));
+  gridEl.style.height = Math.max(0, rows * vrowH - VGAP) + "px";
+}
+
+function renderWindow() {
+  if (!gridEl.classList.contains("virt") || !allHits.length || vrowH <= 0) return;
+  const { start, end, pad } = computeWindow(
+    allHits.length,
+    vcols,
+    vrowH,
+    window.scrollY,
+    vgridTop,
+    window.innerHeight,
+    VOVERSCAN,
+  );
+  if (start === vPrevStart && end === vPrevEnd) {
+    if (vwinEl) vwinEl.style.top = pad + "px";
+    return;
+  }
+  vPrevStart = start;
+  vPrevEnd = end;
+  if (!vwinEl) {
+    vwinEl = document.createElement("div");
+    vwinEl.className = "vwin";
+    gridEl.append(vwinEl);
+  }
+  // Scroll-übergreifend nie Beobachter an detachten Karten sammeln.
+  for (const old of vwinEl.children) coverObserver.unobserve(old);
+  const frag = document.createDocumentFragment();
+  for (let i = start; i < end; i++) frag.append(buildCard(allHits[i]));
+  vwinEl.replaceChildren(frag);
+  vwinEl.style.top = pad + "px";
+}
+
 function render(hits, label) {
+  allHits = hits || [];
+  curLabel = label;
+  vPrevStart = -1;
+  vPrevEnd = -1;
+  vwinEl = null;
+  gridEl.classList.remove("grid");
+  gridEl.classList.add("virt");
+  gridEl.style.height = "";
   gridEl.replaceChildren();
-  if (!hits.length) {
+  if (!allHits.length) {
     setStatus("Keine Treffer.");
     return;
   }
-  const frag = document.createDocumentFragment();
-  for (const h of hits.slice(0, MAX_RENDER)) {
-    const title = cleanTitle(h.title);
-    const card = document.createElement("div");
-    card.className = "card";
-    card.dataset.url = h.url;
-    const t = document.createElement("div");
-    t.className = "t";
-    t.textContent = title;
-    const s = document.createElement("div");
-    s.className = "s";
-    s.textContent = label;
-    card.append(t, s);
-    card.addEventListener("click", () => openDetail(h.url, title));
-    coverObserver.observe(card);
-    frag.append(card);
-  }
-  gridEl.append(frag);
   setStatus("");
-  if (hits.length > MAX_RENDER) {
-    const note = document.createElement("div");
-    note.className = "s";
-    note.style.cssText = "grid-column:1/-1;color:var(--muted);padding:12px 4px;text-align:center";
-    note.textContent = `${MAX_RENDER} von ${hits.length} gezeigt — nutze die Suche.`;
-    gridEl.append(note);
-  }
+  window.scrollTo(0, 0);
+  measureV();
+  setGridHeight();
+  renderWindow();
 }
+
+// Beim Scrollen/Resizen nur das Fenster neu berechnen (rAF-gedrosselt).
+let vScrollQueued = false;
+window.addEventListener(
+  "scroll",
+  () => {
+    if (vScrollQueued) return;
+    vScrollQueued = true;
+    requestAnimationFrame(() => {
+      vScrollQueued = false;
+      renderWindow();
+    });
+  },
+  { passive: true },
+);
+window.addEventListener("resize", () => {
+  if (!gridEl.classList.contains("virt")) return;
+  measureV();
+  setGridHeight();
+  vPrevStart = -1;
+  vPrevEnd = -1;
+  renderWindow();
+});
 
 async function loadCatalog(p) {
   portal = p;
@@ -438,6 +539,11 @@ async function loadLibrary(btn) {
   setStatus("Lade Bibliothek …");
   try {
     const items = JSON.parse((await invoke("downloads")) || "[]");
+    // Bibliothek ist klein → normales CSS-Grid, keine Virtualisierung.
+    allHits = [];
+    gridEl.classList.add("grid");
+    gridEl.classList.remove("virt");
+    gridEl.style.height = "";
     gridEl.replaceChildren();
     if (!items.length) {
       setStatus("Noch keine Downloads.");
