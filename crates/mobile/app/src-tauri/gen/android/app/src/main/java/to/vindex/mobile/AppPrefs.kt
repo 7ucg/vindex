@@ -45,6 +45,18 @@ object AppPrefs {
         ctx.getSharedPreferences("vindex_resume", Context.MODE_PRIVATE).edit().remove(key).apply()
     }
 
+    // Abonnements (Merkliste-Titel + zuletzt gesehener Folgen-Stand) als JSON, damit ein
+    // Hintergrund-Check sie lesen kann (Frontend-localStorage ist dort nicht erreichbar).
+    @JvmStatic
+    fun subsSet(ctx: Context, json: String) {
+        ctx.getSharedPreferences("vindex_subs", Context.MODE_PRIVATE).edit().putString("subs", json).apply()
+    }
+
+    @JvmStatic
+    fun subsGet(ctx: Context): String {
+        return ctx.getSharedPreferences("vindex_subs", Context.MODE_PRIVATE).getString("subs", "") ?: ""
+    }
+
     // Von PlayerActivity gesetzt, wenn eine Folge durchgelaufen ist.
     @JvmStatic
     fun setLastEnded(ctx: Context, key: String) {

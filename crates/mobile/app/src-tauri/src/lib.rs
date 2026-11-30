@@ -118,6 +118,118 @@ async fn episode_count(url: String, backend: tauri::State<'_, Backend>) -> Resul
     Ok(total)
 }
 
+/// Abonnements (Merkliste-Titel + Folgen-Stand) nativ speichern — Grundlage für einen
+/// späteren Hintergrund-Check (der das Frontend-localStorage nicht lesen kann).
+#[tauri::command]
+fn set_subscriptions(json: String) -> Result<(), String> {
+    if json.len() > 200_000 {
+        return Err("subs zu groß".into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = call_app_static(
+            "to.vindex.mobile.AppPrefs",
+            true,
+            "subsSet",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[&json],
+            AppRet::Void,
+        );
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = json;
+    }
+    Ok(())
+}
+
+/// Prüft die gespeicherten Abos auf neue Folgen (index-basiert), aktualisiert den
+/// Stand und zeigt bei Treffern eine Notification. Gibt die Titel mit neuen Folgen zurück.
+#[tauri::command]
+async fn run_sub_check(backend: tauri::State<'_, Backend>) -> Result<Vec<String>, String> {
+    #[cfg(target_os = "android")]
+    let raw = match call_app_static(
+        "to.vindex.mobile.AppPrefs",
+        true,
+        "subsGet",
+        "(Landroid/content/Context;)Ljava/lang/String;",
+        &[],
+        AppRet::Str,
+    ) {
+        AppOut::Str(s) => s,
+        _ => String::new(),
+    };
+    #[cfg(not(target_os = "android"))]
+    let raw = String::new();
+    if raw.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|_| "subs ungültig".to_string())?;
+    let obj = parsed.as_object().ok_or("subs kein Objekt")?;
+    // Erst die Einträge sammeln (kein Borrow über await), dann prüfen.
+    let entries: Vec<(String, String, u32)> = obj
+        .iter()
+        .map(|(url, v)| {
+            let title = v
+                .get("title")
+                .and_then(|t| t.as_str())
+                .unwrap_or(url)
+                .to_string();
+            let baseline = v.get("baseline").and_then(|b| b.as_u64()).unwrap_or(0) as u32;
+            (url.clone(), title, baseline)
+        })
+        .collect();
+    let mut new_titles = Vec::new();
+    let mut new_map = serde_json::Map::new();
+    for (url, title, baseline) in entries {
+        let seasons = backend.seasons(&url).await.unwrap_or_default();
+        let mut total = 0u32;
+        for s in seasons {
+            if let Ok(eps) = backend.episodes(&url, s).await {
+                total += eps.len() as u32;
+            }
+        }
+        let effective = if total > 0 { total } else { baseline };
+        if total > baseline {
+            new_titles.push(title.clone());
+        }
+        new_map.insert(
+            url,
+            serde_json::json!({ "title": title, "baseline": effective }),
+        );
+    }
+    let updated =
+        serde_json::to_string(&serde_json::Value::Object(new_map)).unwrap_or_else(|_| raw.clone());
+    #[cfg(target_os = "android")]
+    {
+        let _ = call_app_static(
+            "to.vindex.mobile.AppPrefs",
+            true,
+            "subsSet",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[&updated],
+            AppRet::Void,
+        );
+        if !new_titles.is_empty() {
+            let text = new_titles.join(", ");
+            let _ = call_app_static(
+                "to.vindex.mobile.Notify",
+                true,
+                "newEpisodes",
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[&text],
+                AppRet::Void,
+            );
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = updated;
+    }
+    Ok(new_titles)
+}
+
 /// Staffeln eines Titels (inkl. „0" für Filme, wie der Kern sie liefert).
 #[tauri::command]
 async fn seasons(url: String, backend: tauri::State<'_, Backend>) -> Result<Vec<u32>, String> {
@@ -1696,6 +1808,8 @@ pub fn run() {
             discover,
             available_languages,
             episode_count,
+            set_subscriptions,
+            run_sub_check,
             seasons,
             episodes,
             title_meta,

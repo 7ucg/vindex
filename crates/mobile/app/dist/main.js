@@ -91,6 +91,26 @@ function wlToggle(url, title, portalLabel) {
   return !!m[url];
 }
 
+// Abos nativ spiegeln (Merkliste-Titel + zuletzt gesehener Folgen-Stand), damit der
+// On-Demand-Check (und später ein Hintergrund-Worker) sie lesen kann.
+function syncSubscriptions() {
+  const wl = readWL();
+  let epc = {};
+  try {
+    epc = JSON.parse(localStorage.getItem("vindex:epc") || "{}");
+  } catch {
+    epc = {};
+  }
+  const subs = {};
+  for (const url of Object.keys(wl)) {
+    subs[url] = {
+      title: wl[url].title || prettySlug(url),
+      baseline: typeof epc[url] === "number" ? epc[url] : 0,
+    };
+  }
+  return invoke("set_subscriptions", { json: JSON.stringify(subs) }).catch(() => {});
+}
+
 // ---- Sammlungen (benannte Titel-Gruppen, lokal) ------------------------------
 const COLL_KEY = "vindex:collections";
 function readColl() {
@@ -895,6 +915,7 @@ dstarEl.addEventListener("click", () => {
   const on = wlToggle(curUrl, dtitleEl.textContent, PORTALS[portal]);
   dstarEl.classList.toggle("on", on);
   dstarEl.textContent = on ? "★" : "☆";
+  syncSubscriptions();
 });
 
 // Einen Home-Eintrag entfernen: cont = Resume-Position + cw-Eintrag, wl = Merkliste,
@@ -981,6 +1002,7 @@ async function checkNewEpisodes() {
     } catch {
       /* egal */
     }
+    syncSubscriptions();
   }
 }
 
@@ -1610,6 +1632,25 @@ document.getElementById("bkimport").addEventListener("click", () => {
   setTimeout(() => {
     btn.textContent = "Importieren";
   }, 2500);
+});
+
+// Abos: manuell nach neuen Folgen suchen (On-Demand, index-basiert, mit Notification).
+document.getElementById("subcheck").addEventListener("click", async () => {
+  const btn = document.getElementById("subcheck");
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Suche …";
+  try {
+    await syncSubscriptions();
+    const neu = await invoke("run_sub_check");
+    btn.textContent = neu && neu.length ? `${neu.length} mit neuen Folgen ✓` : "Keine neuen Folgen";
+  } catch (_) {
+    btn.textContent = "Fehler";
+  }
+  setTimeout(() => {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }, 3000);
 });
 
 document.getElementById("gear").addEventListener("click", () => {
