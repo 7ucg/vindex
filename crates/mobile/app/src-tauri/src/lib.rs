@@ -808,6 +808,33 @@ fn saf_clear() -> Result<(), String> {
     }
 }
 
+/// Holt (und löscht) den Key der zuletzt komplett abgespielten Folge. Das Frontend
+/// fragt beim Rückkehren aus dem Player, ob automatisch die nächste Folge starten soll.
+/// "" = keine Folge zu Ende gelaufen (z. B. manuell verlassen).
+#[tauri::command]
+fn playback_ended() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        Ok(
+            match call_app_static(
+                "to.vindex.mobile.AppPrefs",
+                true,
+                "takeLastEnded",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[],
+                AppRet::Str,
+            ) {
+                AppOut::Str(s) => s,
+                _ => String::new(),
+            },
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(String::new())
+    }
+}
+
 /// Startet die Wiedergabe der aufgelösten Stream-URL im Media3-Player (`PlayerActivity`).
 /// `referer` wird, falls gesetzt, als Header mitgegeben. Launcht eine eigene Activity
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
@@ -1224,8 +1251,22 @@ pub fn run() {
     tauri::Builder::default()
         .manage(backend)
         .invoke_handler(tauri::generate_handler![
-            core_probe, catalog, search, seasons, episodes, title_meta, cover, resolve, aniskip,
-            play, download, downloads, saf_pick, saf_status, saf_clear
+            core_probe,
+            catalog,
+            search,
+            seasons,
+            episodes,
+            title_meta,
+            cover,
+            resolve,
+            aniskip,
+            play,
+            download,
+            downloads,
+            saf_pick,
+            saf_status,
+            saf_clear,
+            playback_ended
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");

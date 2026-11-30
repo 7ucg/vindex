@@ -116,10 +116,15 @@ function pad(n) {
   return n < 10 ? "0" + n : "" + n;
 }
 
+// Aktuelle Folgenliste (für automatisches Weiterspielen): Zeilen als {e, badge}.
+let curRows = [];
+let curPlayKey = null;
+
 async function loadEpisodes(season, btn) {
   [...dseasonsEl.children].forEach((b) => b.classList.toggle("on", b === btn));
   depsEl.replaceChildren();
   depsEl.textContent = "Lade Folgen …";
+  curRows = [];
   try {
     const eps = await invoke("episodes", { url: curUrl, season });
     depsEl.replaceChildren();
@@ -146,6 +151,7 @@ async function loadEpisodes(season, btn) {
       row.append(n, et, dl);
       row.addEventListener("click", () => playEpisode(e, n));
       depsEl.append(row);
+      curRows.push({ e, badge: n });
     }
   } catch (err) {
     depsEl.textContent = "Fehler: " + err;
@@ -217,6 +223,7 @@ async function playEpisode(e, badge) {
       skips: skips && skips.length ? JSON.stringify(skips) : null,
       episodeKey: e.url,
     });
+    curPlayKey = e.url;
     badge.textContent = "▶";
     setTimeout(() => (badge.textContent = label), 1500);
   } catch (err) {
@@ -354,9 +361,30 @@ safClearBtn.addEventListener("click", async () => {
   } catch (_) {}
   refreshSaf();
 });
-// Kommt der Nutzer aus dem Ordnerpicker zurück, Status aktualisieren.
+// Automatisch die nächste Folge starten, wenn die laufende durchgelaufen ist (der
+// Player setzt bei Episodenende einen Marker und schließt sich). Nur wenn die Detail-
+// ansicht offen ist und es eine nächste Folge in der Liste gibt.
+async function maybeAutoNext() {
+  if (detailEl.hidden || playing) return;
+  let ended = "";
+  try {
+    ended = (await invoke("playback_ended")) || "";
+  } catch (_) {
+    return;
+  }
+  if (!ended || ended !== curPlayKey) return;
+  curPlayKey = null;
+  const i = curRows.findIndex((r) => r.e.url === ended);
+  const next = i >= 0 ? curRows[i + 1] : null;
+  if (next) playEpisode(next.e, next.badge);
+}
+
+// Beim Zurückkehren in den Vordergrund (aus Player oder Ordnerpicker): ggf. nächste
+// Folge starten bzw. SAF-Status aktualisieren.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !settingsEl.hidden) refreshSaf();
+  if (document.hidden) return;
+  if (!settingsEl.hidden) refreshSaf();
+  maybeAutoNext();
 });
 
 loadCatalog("aniworld");

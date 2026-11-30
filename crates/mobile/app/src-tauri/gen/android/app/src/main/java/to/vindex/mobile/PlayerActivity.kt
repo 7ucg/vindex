@@ -20,6 +20,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player as Mp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
@@ -103,6 +104,21 @@ class PlayerActivity : ComponentActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
         playerView.player = p
+        // Folge zu Ende: Resume verwerfen, "last_ended"-Marker setzen (fürs automatische
+        // Weiterspielen im Frontend) und den Player schließen -> Rückkehr zur Folgenliste.
+        p.addListener(
+            object : Mp.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Mp.STATE_ENDED) {
+                        episodeKey?.let {
+                            resumePrefs().edit().remove(it).apply()
+                            AppPrefs.setLastEnded(this@PlayerActivity, it)
+                        }
+                        finish()
+                    }
+                }
+            },
+        )
         p.setMediaItem(MediaItem.fromUri(url))
         p.prepare()
         // Weiterschauen: an die gemerkte Position springen (ab 10 s).
