@@ -4,6 +4,64 @@
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const PORTALS = { aniworld: "aniworld.to", serienstream: "serienstream.to", filmo: "filmo.to" };
 
+// ---- Weiterschauen (Home) ----------------------------------------------------
+// Der Player kennt nur die Episoden-URL + Position (vindex_resume). Titel/Label/Poster-
+// Quelle merkt sich das Frontend lokal pro URL; die Home-Reihe mischt beides.
+const CW_KEY = "vindex:cw";
+function readCW() {
+  try {
+    return JSON.parse(localStorage.getItem(CW_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function writeCW(m) {
+  try {
+    localStorage.setItem(CW_KEY, JSON.stringify(m));
+  } catch {
+    /* localStorage evtl. gesperrt — Home fällt dann auf Slug-Namen zurück */
+  }
+}
+function recordCW(e, seriesTitle, titleUrl, portalLabel) {
+  const m = readCW();
+  m[e.url] = {
+    title: seriesTitle || "",
+    titleUrl: titleUrl || "",
+    portal: portalLabel || "",
+    season: e.season,
+    episode: e.episode,
+    label: e.season === 0 ? "Film" : `S${pad(e.season)}E${pad(e.episode)}`,
+    ts: Date.now(),
+  };
+  // Nicht unbegrenzt wachsen lassen (neueste 60 behalten).
+  const keys = Object.keys(m);
+  if (keys.length > 60) {
+    keys.sort((a, b) => (m[a].ts || 0) - (m[b].ts || 0));
+    for (const k of keys.slice(0, keys.length - 60)) delete m[k];
+  }
+  writeCW(m);
+}
+function fmtTime(ms) {
+  const sec = Math.floor((ms || 0) / 1000);
+  const m = Math.floor(sec / 60),
+    s = sec % 60,
+    h = Math.floor(m / 60);
+  return h > 0 ? `${h}:${pad(m % 60)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+// aniworld/serienstream: Titel-URL ist alles vor „/staffel-…"; Filme bleiben wie sie sind.
+function deriveTitleUrl(epUrl) {
+  const i = epUrl.indexOf("/staffel-");
+  return i > 0 ? epUrl.slice(0, i) : epUrl;
+}
+function prettySlug(epUrl) {
+  try {
+    const seg = deriveTitleUrl(epUrl).split("/").filter(Boolean).pop() || "";
+    return seg.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  } catch {
+    return epUrl;
+  }
+}
+
 const statusEl = document.getElementById("status");
 const gridEl = document.getElementById("grid");
 const qEl = document.getElementById("q");
@@ -472,6 +530,9 @@ async function playEpisode(e, badge) {
   playing = true;
   const label = badge.textContent;
   badge.textContent = "…";
+  // Fürs Weiterschauen merken (nur aus der Detailansicht — dort stimmen Serientitel/
+  // Titel-URL; aus Home gestartet bleibt der vorhandene Eintrag unverändert).
+  if (!detailEl.hidden) recordCW(e, dtitleEl.textContent, curUrl, PORTALS[portal]);
   try {
     // Stream auflösen und AniSkip parallel (AniSkip darf nicht blockieren/scheitern).
     const [r, skips] = await Promise.all([
@@ -531,6 +592,64 @@ document.getElementById("dback").addEventListener("click", () => {
   curUrl = null;
 });
 
+// Home „Weiterschauen": offene Folgen (resume_list) mit lokalen Metadaten, zuletzt
+// gespielte zuerst. Tap setzt die Wiedergabe an der gemerkten Position fort.
+async function loadHome(btn) {
+  navBtns.forEach((b) => b.classList.toggle("on", b === btn));
+  qEl.value = "";
+  filtersEl.hidden = true;
+  allHits = [];
+  curRows = [];
+  gridEl.classList.add("grid");
+  gridEl.classList.remove("virt");
+  gridEl.style.height = "";
+  gridEl.replaceChildren();
+  setStatus("Lade …");
+  let resume = [];
+  try {
+    resume = JSON.parse((await invoke("resume_list")) || "[]");
+  } catch (_) {
+    /* keine/leer */
+  }
+  const cw = readCW();
+  const items = resume
+    // Nur echte Portal-Episoden/Filme — Offline-Datei-Resumes (content://) gehören in
+    // die Bibliothek, nicht ins Weiterschauen.
+    .filter((r) => /^https?:\/\//.test(r.url || ""))
+    .map((r) => ({ ...r, meta: cw[r.url] || null }))
+    .sort((a, b) => (b.meta?.ts || 0) - (a.meta?.ts || 0));
+  if (!items.length) {
+    setStatus("Noch nichts angefangen. Spiel eine Folge an — sie erscheint hier zum Weiterschauen.");
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const it of items) {
+    const meta = it.meta;
+    const tUrl = (meta && meta.titleUrl) || deriveTitleUrl(it.url);
+    const card = document.createElement("div");
+    card.className = "card";
+    if (tUrl) {
+      card.dataset.url = tUrl;
+      coverObserver.observe(card);
+    }
+    const t = document.createElement("div");
+    t.className = "t";
+    t.textContent = (meta && meta.title) || prettySlug(it.url);
+    const s = document.createElement("div");
+    s.className = "s";
+    const lbl = meta && meta.label ? meta.label + " · " : "";
+    s.textContent = `${lbl}ab ${fmtTime(it.pos)}`;
+    card.append(t, s);
+    card.addEventListener("click", () => {
+      const e = { url: it.url, season: (meta && meta.season) || 0, episode: (meta && meta.episode) || 0 };
+      playEpisode(e, s);
+    });
+    frag.append(card);
+  }
+  gridEl.append(frag);
+  setStatus("");
+}
+
 // Bibliothek: heruntergeladene Dateien (Movies/vindex) listen und offline abspielen.
 async function loadLibrary(btn) {
   navBtns.forEach((b) => b.classList.toggle("on", b === btn));
@@ -581,8 +700,11 @@ async function playLocal(uri, card) {
   }
 }
 
+const homeBtn = document.querySelector("nav button[data-home]");
 navBtns.forEach((b) =>
-  b.addEventListener("click", () => (b.dataset.lib ? loadLibrary(b) : loadCatalog(b.dataset.portal))),
+  b.addEventListener("click", () =>
+    b.dataset.home ? loadHome(b) : b.dataset.lib ? loadLibrary(b) : loadCatalog(b.dataset.portal),
+  ),
 );
 qEl.addEventListener("change", () => doSearch(qEl.value));
 
@@ -696,6 +818,10 @@ async function maybeAutoNext() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (!settingsEl.hidden) refreshSaf();
+  // Aus dem Player zurück und Home aktiv? Liste auffrischen (Position/fertig geändert).
+  if (homeBtn && homeBtn.classList.contains("on") && detailEl.hidden && settingsEl.hidden) {
+    loadHome(homeBtn);
+  }
   maybeAutoNext();
 });
 

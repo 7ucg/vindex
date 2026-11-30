@@ -873,6 +873,32 @@ fn playback_ended() -> Result<String, String> {
     }
 }
 
+/// Offene Weiterschauen-Einträge als JSON `[{url, pos}]` (pos = ms), aus den Resume-Prefs
+/// (`AppPrefs.resumeListJson`). Das Frontend mischt seine gemerkten Metadaten dazu.
+#[tauri::command]
+fn resume_list() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        Ok(
+            match call_app_static(
+                "to.vindex.mobile.AppPrefs",
+                true,
+                "resumeListJson",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[],
+                AppRet::Str,
+            ) {
+                AppOut::Str(ref s) if !s.is_empty() => s.clone(),
+                _ => "[]".into(),
+            },
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok("[]".into())
+    }
+}
+
 /// Startet die Wiedergabe der aufgelösten Stream-URL im Media3-Player (`PlayerActivity`).
 /// `referer` wird, falls gesetzt, als Header mitgegeben. Launcht eine eigene Activity
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
@@ -1451,6 +1477,7 @@ pub fn run() {
             saf_status,
             saf_clear,
             playback_ended,
+            resume_list,
             index_status,
             index_update
         ])

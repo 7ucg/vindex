@@ -82,8 +82,9 @@
         backdrop-filter: blur(12px); border-top: 1px solid var(--line);
       }
       nav button {
-        flex: 1; border: 0; background: none; color: var(--muted);
-        padding: 10px 4px; border-radius: 12px; font-size: 12.5px; font-weight: 600;
+        flex: 1; min-width: 0; border: 0; background: none; color: var(--muted);
+        padding: 10px 2px; border-radius: 12px; font-size: 12px; font-weight: 600;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       nav button.on { color: #fff; background: var(--accent); }
 
@@ -186,10 +187,11 @@
       <div id="grid" class="grid" hidden></div>
     </main>
     <nav>
+      <button data-home="1">Weiter</button>
       <button data-portal="aniworld" class="on">aniworld</button>
-      <button data-portal="serienstream">serienstream</button>
+      <button data-portal="serienstream">serien</button>
       <button data-portal="filmo">filmo</button>
-      <button data-lib="1">Bibliothek</button>
+      <button data-lib="1">Offline</button>
     </nav>
     <div id="detail" hidden>
       <div class="dhead">

@@ -5,9 +5,27 @@ package to.vindex.mobile
 // Episodenende setzt und das Frontend fürs automatische Weiterspielen abholt.
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 
 object AppPrefs {
     private const val PREFS = "vindex_settings"
+
+    // Alle noch offenen Weiterschauen-Einträge als JSON `[{url, pos}]` (pos = Position in ms).
+    // Quelle ist die "vindex_resume"-Prefs, die PlayerActivity pflegt (bei Episodenende
+    // entfernt → fertige Folgen tauchen hier nicht auf). Das Frontend reichert pro url mit
+    // seinen gemerkten Metadaten (Titel/Label/Poster) an.
+    @JvmStatic
+    fun resumeListJson(ctx: Context): String {
+        val rp = ctx.getSharedPreferences("vindex_resume", Context.MODE_PRIVATE)
+        val arr = JSONArray()
+        for ((k, v) in rp.all) {
+            if (v is Long && v > 0L) {
+                arr.put(JSONObject().put("url", k).put("pos", v))
+            }
+        }
+        return arr.toString()
+    }
 
     // Gibt die zuletzt zu Ende gespielte Episode (deren Key) zurück UND löscht den Marker
     // (einmalig konsumieren), "" wenn keiner ansteht.
