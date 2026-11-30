@@ -587,6 +587,23 @@ async function runQueue() {
   dlActive = true;
   while (dlQueue.length) {
     const { e, btn } = dlQueue.shift();
+    // „Nur über WLAN": auf getakteter Verbindung überspringen (später auf WLAN erneut).
+    if (wifiOnly()) {
+      let metered = false;
+      try {
+        metered = await invoke("is_metered");
+      } catch (_) {
+        metered = false;
+      }
+      if (metered) {
+        btn.classList.remove("on");
+        btn.textContent = "WLAN";
+        setTimeout(() => {
+          if (btn.textContent === "WLAN") btn.textContent = "⬇";
+        }, 4000);
+        continue;
+      }
+    }
     dlButton = btn;
     btn.classList.add("on");
     btn.textContent = "…";
@@ -951,8 +968,30 @@ window.__TAURI__.event.listen("index:updated", () => {
   if (!filtersEl.hidden && detailEl.hidden && settingsEl.hidden) loadCatalog(portal);
 });
 
+// „Nur über WLAN laden": überspringt Downloads auf getakteter Verbindung.
+function wifiOnly() {
+  try {
+    return localStorage.getItem("vindex:wifionly") === "1";
+  } catch {
+    return false;
+  }
+}
+const wifiBtn = document.getElementById("wifionly");
+function refreshWifiOnly() {
+  wifiBtn.textContent = "Nur über WLAN laden: " + (wifiOnly() ? "an" : "aus");
+}
+wifiBtn.addEventListener("click", () => {
+  try {
+    localStorage.setItem("vindex:wifionly", wifiOnly() ? "0" : "1");
+  } catch {
+    /* egal */
+  }
+  refreshWifiOnly();
+});
+
 // Netzwerk-/Datenschutz-Status (aus dem Kern, nicht hardkodiert).
 async function refreshNet() {
+  refreshWifiOnly();
   const dns = document.getElementById("netdns");
   const imp = document.getElementById("netimp");
   const st3 = document.getElementById("netstage3");

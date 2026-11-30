@@ -873,6 +873,30 @@ fn playback_ended() -> Result<String, String> {
     }
 }
 
+/// Ist die aktive Verbindung getaktet (Mobilfunk bzw. als metered markiertes WLAN)?
+/// Fürs „nur über WLAN laden" im Frontend. Bei Unklarheit `true` (fail-safe: nicht laden).
+#[tauri::command]
+fn is_metered() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        matches!(
+            call_app_static(
+                "to.vindex.mobile.NetInfo",
+                true,
+                "isMetered",
+                "(Landroid/content/Context;)Z",
+                &[],
+                AppRet::Bool,
+            ),
+            AppOut::Bool(true)
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
 /// Netzwerk-/Datenschutz-Status für die Einstellungen. Nicht hartkodiert, sondern aus
 /// dem Kern: DNS ist fest 1.1.1.1 (umgeht ISP-Portal-Sperren, kein System-DNS-Leak),
 /// `impersonate` = TLS-Impersonate-Stufe, `stage3` = System-WebView-Stufe gecacht/bereit.
@@ -1502,6 +1526,7 @@ pub fn run() {
             playback_ended,
             resume_list,
             net_status,
+            is_metered,
             index_status,
             index_update
         ])
