@@ -519,7 +519,9 @@ async function loadCatalog(p) {
 
 async function doSearch(kw) {
   if (!kw.trim()) return loadCatalog(portal);
+  pushSearch(kw);
   // Suche überschreibt die Filter (eigener Pfad, portalübergreifend) → Leiste ausblenden.
+  recentsEl.hidden = true;
   filtersEl.hidden = true;
   azrailEl.hidden = true;
   setStatus("Suche …");
@@ -1236,6 +1238,61 @@ navBtns.forEach((b) =>
   ),
 );
 qEl.addEventListener("change", () => doSearch(qEl.value));
+
+// ---- Letzte Suchen -----------------------------------------------------------
+const SEARCH_KEY = "vindex:searches";
+const recentsEl = document.getElementById("recents");
+function readSearches() {
+  try {
+    const a = JSON.parse(localStorage.getItem(SEARCH_KEY) || "[]");
+    return Array.isArray(a) ? a : [];
+  } catch {
+    return [];
+  }
+}
+function pushSearch(q) {
+  q = (q || "").trim();
+  if (!q) return;
+  let a = readSearches().filter((x) => x !== q);
+  a.unshift(q);
+  a = a.slice(0, 8);
+  try {
+    localStorage.setItem(SEARCH_KEY, JSON.stringify(a));
+  } catch {
+    /* egal */
+  }
+}
+function showRecents() {
+  const a = readSearches();
+  recentsEl.replaceChildren();
+  if (!a.length) {
+    recentsEl.hidden = true;
+    return;
+  }
+  for (const q of a) {
+    const b = document.createElement("button");
+    b.textContent = q;
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.addEventListener("click", () => {
+      qEl.value = q;
+      recentsEl.hidden = true;
+      doSearch(q);
+    });
+    recentsEl.append(b);
+  }
+  recentsEl.hidden = false;
+}
+qEl.addEventListener("focus", () => {
+  if (!qEl.value.trim()) showRecents();
+});
+qEl.addEventListener("input", () => {
+  if (qEl.value.trim()) recentsEl.hidden = true;
+});
+qEl.addEventListener("blur", () => {
+  setTimeout(() => {
+    recentsEl.hidden = true;
+  }, 150);
+});
 
 // ---- Einstellungen (Download-Ziel / SAF-Ordner) ------------------------------
 const settingsEl = document.getElementById("settings");

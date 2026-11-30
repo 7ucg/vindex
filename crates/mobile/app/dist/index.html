@@ -29,6 +29,11 @@
         background: linear-gradient(90deg,#7c5cff,#b14cff,#ff4d9d);
         -webkit-background-clip: text; background-clip: text; color: transparent; }
       .searchrow { display: flex; gap: 8px; margin-top: 10px; }
+      /* Letzte Suchen (erscheinen beim Fokus auf das leere Suchfeld). */
+      .recents { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+      .recents button { border: 1px solid var(--line); background: var(--surface2); color: var(--muted);
+        padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+      .recents button .x { color: var(--muted); margin-left: 6px; opacity: .7; }
       /* Filter-/Sortierleiste: eine Zeile, horizontal scrollbar (native Selects,
          auf Android-WebView zuverlässig + bedienbar). Nur auf den Portal-Tabs. */
       .filters { display: flex; gap: 8px; margin-top: 10px; overflow-x: auto;
@@ -212,6 +217,7 @@
         <input id="q" type="search" placeholder="Suchen …" enterkeyhint="search" />
         <button id="gear" class="gear" aria-label="Einstellungen">⚙</button>
       </div>
+      <div class="recents" id="recents" hidden></div>
       <div class="filters" id="filters" hidden>
         <select id="fsort" aria-label="Sortierung">
           <option value="az">A–Z</option>
