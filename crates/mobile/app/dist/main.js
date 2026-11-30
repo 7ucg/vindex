@@ -470,6 +470,7 @@ const detailEl = document.getElementById("detail");
 const dtitleEl = document.getElementById("dtitle");
 const dstarEl = document.getElementById("dstar");
 const dmetaEl = document.getElementById("dmeta");
+const dposterEl = document.getElementById("dposter");
 const ddescEl = document.getElementById("ddesc");
 const dlangsEl = document.getElementById("dlangs");
 const dseasonsEl = document.getElementById("dseasons");
@@ -737,6 +738,17 @@ async function openDetail(url, title) {
   ddescEl.textContent = "";
   curLang = null;
   dlangsEl.replaceChildren();
+  // Poster (parallel): Titel-Cover als data:-URI in den Detail-Kopf.
+  dposterEl.hidden = true;
+  dposterEl.removeAttribute("src");
+  invoke("cover", { url })
+    .then((uri) => {
+      if (curUrl === url && uri && uri.startsWith("data:image/")) {
+        dposterEl.src = uri;
+        dposterEl.hidden = false;
+      }
+    })
+    .catch(() => {});
   // Sprachvarianten (parallel): Auto + verfügbare Sprachen als Chips.
   invoke("available_languages", { url })
     .then((langs) => {

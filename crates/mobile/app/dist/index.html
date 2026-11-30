@@ -125,10 +125,12 @@
         margin: 8px 2px 0; }
       .sec:first-child { margin-top: 0; }
       #detail .dbody { overflow-y: auto; padding: 14px 14px calc(20px + var(--safe-bottom)); }
+      #detail .dposter { float: left; width: 120px; aspect-ratio: 2 / 3; object-fit: cover;
+        border-radius: 12px; margin: 2px 14px 10px 0; background: var(--surface2); }
       #detail .dmeta { color: var(--muted); font-size: 12.5px; font-weight: 600; margin: 0 0 8px; }
       #detail .dmeta:empty { margin: 0; }
       #detail .desc { color: var(--muted); font-size: 13.5px; line-height: 1.5; margin: 0 0 14px; }
-      #detail .dlangs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+      #detail .dlangs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; clear: both; }
       #detail .dlangs button { border: 1px solid var(--line); background: var(--surface2);
         color: var(--muted); padding: 7px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
       #detail .dlangs button.on { color: #fff; background: var(--accent); border-color: transparent; }
@@ -241,6 +243,7 @@
         <button class="dstar" id="dstar" aria-label="Merken">☆</button>
       </div>
       <div class="dbody">
+        <img id="dposter" class="dposter" alt="" hidden />
         <div class="dmeta" id="dmeta"></div>
         <p class="desc" id="ddesc"></p>
         <div class="dlangs" id="dlangs"></div>
