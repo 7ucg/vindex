@@ -43,9 +43,19 @@ class MainActivity : TauriActivity() {
   }
 
   // „play_uri"-Extra (aus der Fertig-Notification) als Pending-Play-Marker ablegen.
+  // MainActivity ist exportiert (Launcher) → eine fremde App könnte einen Intent mit
+  // beliebigem play_uri schicken. Darum defense-in-depth am Eingang: nur die eigene
+  // PLAY-Action akzeptieren und die URI-Form lokal grob prüfen (content://, Länge, keine
+  // Steuerzeichen), bevor etwas gemerkt wird. Der play-Command bleibt der eigentliche
+  // Gate (nur MediaStore-Video-URIs bzw. SAF-Baum-Dokumente).
   private fun handlePlayIntent(intent: android.content.Intent?) {
-    val uri = intent?.getStringExtra("play_uri") ?: return
-    if (uri.isNotEmpty()) AppPrefs.setPendingPlay(this, uri)
+    if (intent?.action != "to.vindex.mobile.PLAY") return
+    val uri = intent.getStringExtra("play_uri") ?: return
+    val ok = uri.isNotEmpty() &&
+      uri.length <= 2048 &&
+      uri.startsWith("content://") &&
+      uri.none { it.isISOControl() }
+    if (ok) AppPrefs.setPendingPlay(this, uri)
   }
 
   override fun onDestroy() {
