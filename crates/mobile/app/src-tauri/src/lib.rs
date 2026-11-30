@@ -831,6 +831,46 @@ fn downloads() -> Result<String, String> {
     }
 }
 
+/// Episoden-Referenz für die „bereits geladen"-Prüfung.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpRef {
+    season: u32,
+    episode: u32,
+    is_film: bool,
+}
+
+/// Für jede übergebene Folge: liegt die zugehörige Datei schon im Download-Ziel? Nutzt
+/// exakt dasselbe Namensschema wie der Download (`sanitize_name` + Marker), damit das
+/// Frontend nicht nachsanieren muss. Reihenfolge entspricht der Eingabe.
+#[tauri::command]
+fn downloaded_flags(title: String, eps: Vec<EpRef>) -> Result<Vec<bool>, String> {
+    let listing = downloads()?;
+    let names: std::collections::HashSet<String> =
+        serde_json::from_str::<serde_json::Value>(&listing)
+            .ok()
+            .and_then(|v| {
+                v.as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|o| o.get("name").and_then(|n| n.as_str()).map(String::from))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+    let t = sanitize_name(&title);
+    Ok(eps
+        .into_iter()
+        .map(|e| {
+            let marker = if e.is_film {
+                format!("{t} Film {:02}", e.episode)
+            } else {
+                format!("{t} S{:02}E{:02}", e.season, e.episode)
+            };
+            names.contains(&format!("{marker}.mkv"))
+        })
+        .collect())
+}
+
 /// Öffnet den SAF-Ordnerpicker (ACTION_OPEN_DOCUMENT_TREE) für einen eigenen
 /// Download-Zielordner. Die Auswahl wird mit persistierter Erlaubnis gemerkt; das
 /// Ergebnis danach über `saf_status` abfragen (der Picker ist asynchron).
@@ -1622,6 +1662,7 @@ pub fn run() {
             play,
             download,
             downloads,
+            downloaded_flags,
             saf_pick,
             saf_status,
             saf_clear,

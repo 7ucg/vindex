@@ -654,6 +654,21 @@ async function loadEpisodes(season, btn) {
       depsEl.append(row);
       curRows.push({ e, badge: n, dl, row });
     }
+    // Bereits geladene Folgen markieren (nebenläufig, exakt über den Kern-Dateinamen).
+    invoke("downloaded_flags", {
+      title: dtitleEl.textContent || "video",
+      eps: eps.map((e) => ({ season: e.season, episode: e.episode, isFilm: e.season === 0 })),
+    })
+      .then((flags) => {
+        if (!Array.isArray(flags)) return;
+        curRows.forEach((r, i) => {
+          if (flags[i] && r.dl.textContent !== "✓") {
+            r.dl.textContent = "✓";
+            r.dl.classList.add("on");
+          }
+        });
+      })
+      .catch(() => {});
   } catch (err) {
     depsEl.textContent = "Fehler: " + err;
   }
