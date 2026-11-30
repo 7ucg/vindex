@@ -459,11 +459,17 @@ async fn resolve(
 /// Fortschritts-DTO fürs Frontend (einfacher als das Kern-`Progress`-Enum).
 #[derive(Serialize, Clone)]
 struct DlProgress {
+    /// Korreliert das Event mit der Download-Karte im Frontend (parallele Downloads).
+    id: String,
     phase: String,
     done: u64,
     total: u64,
     bytes: u64,
 }
+
+/// Anzahl gerade laufender Downloads — die Foreground-Notification ist geteilt, bei >1
+/// zeigt sie darum „N Downloads" statt des zuletzt sendenden Einzeltitels.
+static DL_ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Macht aus einem Titel einen dateisystem-sicheren Namensteil.
 fn sanitize_name(s: &str) -> String {
@@ -482,10 +488,26 @@ fn sanitize_name(s: &str) -> String {
     out.chars().take(120).collect()
 }
 
-/// Startet/aktualisiert den Download-Foreground-Service (`DownloadService.start`,
-/// hält den Prozess unter Doze wach + Notification). No-op bei Fehler. Android-only.
+/// Startet den Download-Foreground-Service (`DownloadService.start`, hält den Prozess
+/// unter Doze wach). Nur der ERSTE aktive Download ruft das — bei Parallelität würde ein
+/// zweiter `startForegroundService` sonst `ForegroundServiceDidNotStartInTimeException`
+/// riskieren. Android-only.
 #[cfg(target_os = "android")]
 fn fg_download_start(title: &str, text: &str, max: i32, progress: i32) {
+    fg_download_svc(true, title, text, max, progress);
+}
+
+/// Aktualisiert nur die (bereits laufende) Download-Notification (`DownloadService.update`,
+/// reines `notify`, kein Service-Start). Für Fortschritt und weitere parallele Läufe.
+#[cfg(target_os = "android")]
+fn fg_download_update(title: &str, text: &str, max: i32, progress: i32) {
+    fg_download_svc(false, title, text, max, progress);
+}
+
+/// Gemeinsame JNI-Brücke: ruft `DownloadService.start` (Service hochfahren) oder
+/// `DownloadService.update` (nur Notification). No-op bei Fehler. Android-only.
+#[cfg(target_os = "android")]
+fn fg_download_svc(start: bool, title: &str, text: &str, max: i32, progress: i32) {
     use jni::objects::{JClass, JObject, JValue};
     use jni::signature::RuntimeMethodSignature;
     use jni::sys::jobject;
@@ -515,23 +537,42 @@ fn fg_download_start(title: &str, text: &str, max: i32, progress: i32) {
             )?
             .l()?;
         let class = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
-        let jtitle: JObject = env.new_string(title)?.into();
+        // Bei parallelen Downloads teilen sich alle Läufe diese eine Notification; damit sie
+        // nicht wild zwischen Einzeltiteln springt, aggregieren wir ab 2 aktiven zu „N Downloads".
+        let n = DL_ACTIVE.load(std::sync::atomic::Ordering::Relaxed);
+        let agg = if n > 1 {
+            format!("{n} Downloads")
+        } else {
+            String::new()
+        };
+        let eff_title = if agg.is_empty() { title } else { agg.as_str() };
+        let jtitle: JObject = env.new_string(eff_title)?.into();
         let jtext: JObject = env.new_string(text)?.into();
         let sig = RuntimeMethodSignature::from_str(
             "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;II)V",
         )?;
-        env.call_static_method(
-            &class,
-            jni::jni_str!("start"),
-            sig.method_signature(),
-            &[
-                JValue::Object(&context),
-                JValue::Object(&jtitle),
-                JValue::Object(&jtext),
-                JValue::Int(max),
-                JValue::Int(progress),
-            ],
-        )?;
+        let args = [
+            JValue::Object(&context),
+            JValue::Object(&jtitle),
+            JValue::Object(&jtext),
+            JValue::Int(max),
+            JValue::Int(progress),
+        ];
+        if start {
+            env.call_static_method(
+                &class,
+                jni::jni_str!("start"),
+                sig.method_signature(),
+                &args,
+            )?;
+        } else {
+            env.call_static_method(
+                &class,
+                jni::jni_str!("update"),
+                sig.method_signature(),
+                &args,
+            )?;
+        }
         Ok(())
     });
 }
@@ -778,6 +819,7 @@ fn saf_tree_set() -> bool {
 /// öffentlich (Movies/vindex). Fortschritt als `download:progress`-Event. Gibt Zielpfad zurück.
 #[tauri::command]
 async fn download(
+    id: String,
     url: String,
     title: String,
     season: u32,
@@ -823,28 +865,20 @@ async fn download(
     // Notification nur bei Phasenwechsel bzw. ~alle 2 % aktualisieren (nicht pro Segment).
     let last_step = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(-1));
     let marker_fg = marker.clone();
+    let id_cl = id.clone();
     let sink: ProgressSink = std::sync::Arc::new(move |p: Progress| {
         use std::sync::atomic::Ordering;
-        let dto = match p {
+        // (phase, done, total, bytes) — die Karte-ID hängen wir unten einmal an.
+        let (phase, done, total, bytes): (&str, u64, u64, u64) = match p {
             Progress::Resolving => {
                 #[cfg(target_os = "android")]
-                fg_download_start(&marker_fg, "Wird aufgelöst …", 0, 0);
-                DlProgress {
-                    phase: "resolving".into(),
-                    done: 0,
-                    total: 0,
-                    bytes: 0,
-                }
+                fg_download_update(&marker_fg, "Wird aufgelöst …", 0, 0);
+                ("resolving", 0, 0, 0)
             }
             Progress::Started { total_segments } => {
                 #[cfg(target_os = "android")]
-                fg_download_start(&marker_fg, "Lädt …", total_segments.unwrap_or(0) as i32, 0);
-                DlProgress {
-                    phase: "started".into(),
-                    done: 0,
-                    total: total_segments.unwrap_or(0) as u64,
-                    bytes: 0,
-                }
+                fg_download_update(&marker_fg, "Lädt …", total_segments.unwrap_or(0) as i32, 0);
+                ("started", 0, total_segments.unwrap_or(0) as u64, 0)
             }
             Progress::Segment { done, total, bytes } => {
                 // Notification drosseln: nur bei neuem 2-%-Schritt (oder letztem Segment).
@@ -855,48 +889,56 @@ async fn download(
                 };
                 if step != last_step.swap(step, Ordering::Relaxed) || done == total {
                     #[cfg(target_os = "android")]
-                    fg_download_start(
+                    fg_download_update(
                         &marker_fg,
                         &format!("Lädt … {done}/{total}"),
                         total as i32,
                         done as i32,
                     );
                 }
-                DlProgress {
-                    phase: "segment".into(),
-                    done: done as u64,
-                    total: total as u64,
-                    bytes,
-                }
+                ("segment", done as u64, total as u64, bytes)
             }
             Progress::Muxing => {
                 #[cfg(target_os = "android")]
-                fg_download_start(&marker_fg, "Finalisiere …", 0, 0);
-                DlProgress {
-                    phase: "muxing".into(),
-                    done: 0,
-                    total: 0,
-                    bytes: 0,
-                }
+                fg_download_update(&marker_fg, "Finalisiere …", 0, 0);
+                ("muxing", 0, 0, 0)
             }
-            Progress::Finished => DlProgress {
-                phase: "finished".into(),
-                done: 0,
-                total: 0,
-                bytes: 0,
-            },
+            Progress::Finished => ("finished", 0, 0, 0),
         };
-        let _ = app2.emit("download:progress", dto);
+        let _ = app2.emit(
+            "download:progress",
+            DlProgress {
+                id: id_cl.clone(),
+                phase: phase.into(),
+                done,
+                total,
+                bytes,
+            },
+        );
     });
 
-    // Foreground-Service sofort anwerfen (hält den Prozess wach), nach dem Lauf stoppen.
+    // Foreground-Service-Buchführung: der ERSTE aktive Download fährt den Service hoch
+    // (startForegroundService), alle weiteren aktualisieren nur die geteilte Notification.
+    // So gibt es pro Service-Leben genau einen Start (kein ForegroundService-Timeout-Crash),
+    // der Zähler steuert den aggregierten Titel, und gestoppt wird erst beim letzten Lauf.
+    use std::sync::atomic::Ordering as DlOrd;
+    let _first = DL_ACTIVE.fetch_add(1, DlOrd::SeqCst) == 0;
     #[cfg(target_os = "android")]
-    fg_download_start(&marker, "Wird vorbereitet …", 0, 0);
+    if _first {
+        fg_download_start(&marker, "Wird vorbereitet …", 0, 0);
+    } else {
+        fg_download_update(&marker, "Wird vorbereitet …", 0, 0);
+    }
     let result = backend
         .download_with_progress(&url, &prefs, None, Some(&sink))
         .await;
+    let remaining = DL_ACTIVE.fetch_sub(1, DlOrd::SeqCst).saturating_sub(1);
     #[cfg(target_os = "android")]
-    fg_download_stop();
+    if remaining == 0 {
+        fg_download_stop();
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = remaining;
     let path = result.map_err(|e| e.to_string())?;
     // Erfolgreich geladen → Abschluss-Notification (nützlich bei Hintergrund-Downloads).
     #[cfg(target_os = "android")]

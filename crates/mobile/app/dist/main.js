@@ -707,102 +707,128 @@ async function loadEpisodes(season, btn) {
   }
 }
 
-// Ein globaler Listener aktualisiert den Button des gerade laufenden Downloads.
-let dlButton = null;
+// Fortschritts-Events werden per Karten-ID an den jeweiligen Button geroutet — so
+// überlagern sich parallele Downloads nicht (früher ein globaler „dlButton").
+const dlButtons = new Map(); // id -> btn
 window.__TAURI__.event.listen("download:progress", (e) => {
-  if (!dlButton) return;
   const p = e.payload;
+  const btn = dlButtons.get(p.id);
+  if (!btn) return;
   if (p.phase === "segment" && p.total > 0) {
-    dlButton.textContent = Math.floor((p.done / p.total) * 100) + "%";
+    btn.textContent = Math.floor((p.done / p.total) * 100) + "%";
   } else if (p.phase === "resolving") {
-    dlButton.textContent = "…";
+    btn.textContent = "…";
   } else if (p.phase === "muxing") {
-    dlButton.textContent = "⏳";
+    btn.textContent = "⏳";
   }
 });
 
-// Downloads laufen sequenziell über eine Queue — ein Foreground-Service-Lauf nach dem
-// anderen, damit Einzel-Download und "ganze Staffel" denselben Pfad nutzen und sich die
-// Fortschrittsanzeige (ein globaler Event-Listener) nicht überlagert.
+// Download-Queue mit begrenzter Parallelität: Standard 1 (ein Foreground-Lauf), per Setting
+// bis zu 3 gleichzeitig. Jede laufende Karte bekommt eine ID, der Kern hängt sie ans Event.
 const dlQueue = [];
-let dlActive = false;
+let dlRunning = 0;
+let dlSeq = 0;
+
+function maxParallel() {
+  try {
+    const n = parseInt(localStorage.getItem("vindex:dlpar") || "1", 10);
+    return Math.min(3, Math.max(1, n || 1));
+  } catch {
+    return 1;
+  }
+}
 
 function enqueueDownload(e, btn) {
-  // Bereits erledigt oder in der Queue? Nicht doppelt.
-  if (btn.textContent === "✓" || dlQueue.some((t) => t.e.url === e.url)) return;
+  // Bereits erledigt, in der Queue oder gerade laufend? Nicht doppelt.
+  if (
+    btn.textContent === "✓" ||
+    btn.dataset.dlrun === "1" ||
+    dlQueue.some((t) => t.e.url === e.url)
+  )
+    return;
   dlQueue.push({ e, btn });
   btn.classList.add("on");
   btn.textContent = "⋯"; // wartet in der Queue
-  runQueue();
+  pumpQueue();
 }
 
-async function runQueue() {
-  if (dlActive) return;
-  dlActive = true;
-  while (dlQueue.length) {
-    const { e, btn } = dlQueue.shift();
-    // „Nur über WLAN": auf getakteter Verbindung überspringen (später auf WLAN erneut).
-    if (wifiOnly()) {
-      let metered = false;
-      try {
-        metered = await invoke("is_metered");
-      } catch (_) {
-        metered = false;
-      }
-      if (metered) {
-        btn.classList.remove("on");
-        btn.textContent = "WLAN";
-        setTimeout(() => {
-          if (btn.textContent === "WLAN") btn.textContent = "⬇";
-        }, 4000);
-        continue;
-      }
-    }
-    // Akku-Pause: bei <20% ohne Netzteil überspringen.
-    if (batterySave()) {
-      let low = false;
-      try {
-        low = await invoke("battery_low");
-      } catch (_) {
-        low = false;
-      }
-      if (low) {
-        btn.classList.remove("on");
-        btn.textContent = "Akku";
-        setTimeout(() => {
-          if (btn.textContent === "Akku") btn.textContent = "⬇";
-        }, 4000);
-        continue;
-      }
-    }
-    dlButton = btn;
-    btn.classList.add("on");
-    btn.textContent = "…";
+// Füllt freie Slots bis maxParallel(). Jeder Lauf meldet sich am Ende zurück.
+function pumpQueue() {
+  while (dlRunning < maxParallel() && dlQueue.length) {
+    const item = dlQueue.shift();
+    dlRunning++;
+    runOne(item).finally(() => {
+      dlRunning--;
+      pumpQueue();
+    });
+  }
+}
+
+async function runOne({ e, btn }) {
+  // „Nur über WLAN": auf getakteter Verbindung überspringen (später auf WLAN erneut).
+  if (wifiOnly()) {
+    let metered = false;
     try {
-      await invoke("download", {
-        url: e.url,
-        title: dtitleEl.textContent || "video",
-        season: e.season,
-        episode: e.episode,
-        isFilm: e.season === 0,
-        lang: curLang,
-      });
-      btn.textContent = "✓";
-    } catch (err) {
-      btn.textContent = "✕";
-      ddescEl.textContent = "Download fehlgeschlagen: " + err;
-    } finally {
+      metered = await invoke("is_metered");
+    } catch (_) {
+      metered = false;
+    }
+    if (metered) {
       btn.classList.remove("on");
-      dlButton = null;
+      btn.textContent = "WLAN";
       setTimeout(() => {
-        if (btn.textContent === "✕") btn.textContent = "⬇";
+        if (btn.textContent === "WLAN") btn.textContent = "⬇";
       }, 4000);
+      return;
     }
   }
-  dlActive = false;
+  // Akku-Pause: bei <20% ohne Netzteil überspringen.
+  if (batterySave()) {
+    let low = false;
+    try {
+      low = await invoke("battery_low");
+    } catch (_) {
+      low = false;
+    }
+    if (low) {
+      btn.classList.remove("on");
+      btn.textContent = "Akku";
+      setTimeout(() => {
+        if (btn.textContent === "Akku") btn.textContent = "⬇";
+      }, 4000);
+      return;
+    }
+  }
+  const id = "dl" + dlSeq++;
+  dlButtons.set(id, btn);
+  btn.dataset.dlrun = "1";
+  btn.classList.add("on");
+  btn.textContent = "…";
+  try {
+    await invoke("download", {
+      id,
+      url: e.url,
+      title: dtitleEl.textContent || "video",
+      season: e.season,
+      episode: e.episode,
+      isFilm: e.season === 0,
+      lang: curLang,
+    });
+    btn.textContent = "✓";
+  } catch (err) {
+    btn.textContent = "✕";
+    ddescEl.textContent = "Download fehlgeschlagen: " + err;
+  } finally {
+    dlButtons.delete(id);
+    delete btn.dataset.dlrun;
+    btn.classList.remove("on");
+    setTimeout(() => {
+      if (btn.textContent === "✕") btn.textContent = "⬇";
+    }, 4000);
+  }
 }
 
-// Alle Folgen der aktuellen Staffel in die Queue legen (laufen nacheinander).
+// Alle Folgen der aktuellen Staffel in die Queue legen (laufen je nach Limit parallel).
 function downloadSeason() {
   for (const r of curRows) enqueueDownload(r.e, r.dl);
 }
@@ -1465,10 +1491,27 @@ batBtn.addEventListener("click", () => {
   refreshBatterySave();
 });
 
+// „Gleichzeitige Downloads": 1→2→3→1. Steuert maxParallel(); freie Slots füllt pumpQueue sofort.
+const parBtn = document.getElementById("dlpar");
+function refreshPar() {
+  parBtn.textContent = "Gleichzeitige Downloads: " + maxParallel();
+}
+parBtn.addEventListener("click", () => {
+  try {
+    const next = (maxParallel() % 3) + 1;
+    localStorage.setItem("vindex:dlpar", String(next));
+  } catch {
+    /* egal */
+  }
+  refreshPar();
+  pumpQueue(); // mehr Slots → wartende Downloads sofort nachziehen
+});
+
 // Netzwerk-/Datenschutz-Status (aus dem Kern, nicht hardkodiert).
 async function refreshNet() {
   refreshWifiOnly();
   refreshBatterySave();
+  refreshPar();
   const dns = document.getElementById("netdns");
   const imp = document.getElementById("netimp");
   const st3 = document.getElementById("netstage3");

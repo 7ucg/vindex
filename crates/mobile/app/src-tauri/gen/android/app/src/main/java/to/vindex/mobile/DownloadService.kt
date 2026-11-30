@@ -24,6 +24,7 @@ class DownloadService : Service() {
         val text = intent?.getStringExtra("text") ?: "…"
         val max = intent?.getIntExtra("max", 0) ?: 0
         val progress = intent?.getIntExtra("progress", 0) ?: 0
+        val stopping = intent?.getBooleanExtra("stop", false) ?: false
         val indeterminate = max <= 0
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
@@ -35,10 +36,23 @@ class DownloadService : Service() {
             .setProgress(if (indeterminate) 0 else max, if (indeterminate) 0 else progress, indeterminate)
             .build()
 
+        // IMMER zuerst startForeground — auch auf dem Stop-Weg. Das erfüllt den
+        // startForegroundService()-Kontrakt in jedem Fall (sonst wirft Android
+        // ForegroundServiceDidNotStartInTimeException, wenn ein Download so schnell
+        // fehlschlägt/fertig ist, dass stop() vor dem ersten startForeground ankommt).
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIF_ID, notification)
+        }
+        if (stopping) {
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+            stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -73,6 +87,28 @@ class DownloadService : Service() {
             }
         }
 
+        // Aktualisiert NUR die laufende Notification (kein startForegroundService). Wird von
+        // Fortschritts-Updates und weiteren parallelen Downloads genutzt, nachdem der erste
+        // Download den Service bereits hochgefahren hat — so gibt es keinen zweiten
+        // startForegroundService-Aufruf (der sonst einen Timeout-Crash riskiert).
+        @JvmStatic
+        fun update(ctx: Context, title: String, text: String, max: Int, progress: Int) {
+            ensureChannel(ctx)
+            val indeterminate = max <= 0
+            try {
+                val n = NotificationCompat.Builder(ctx, CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setProgress(if (indeterminate) 0 else max, if (indeterminate) 0 else progress, indeterminate)
+                    .build()
+                ctx.getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n)
+            } catch (_: Throwable) {
+            }
+        }
+
         const val DONE_ID = 43
 
         // Nach erfolgreichem Download eine abschließende (nicht-laufende) Notification zeigen —
@@ -93,11 +129,25 @@ class DownloadService : Service() {
             }
         }
 
+        // Stop läuft BEWUSST durch den Service (nicht stopService): so durchläuft
+        // onStartCommand einmal startForeground und erfüllt den Kontrakt, bevor der
+        // Service sich selbst wieder beendet. Verhindert den Timeout-Crash bei sehr
+        // kurzen Downloads.
         @JvmStatic
         fun stop(ctx: Context) {
+            ensureChannel(ctx)
+            val i = Intent(ctx, DownloadService::class.java)
+                .putExtra("stop", true)
+                .putExtra("title", "Download")
+                .putExtra("text", "Fertig")
             try {
-                ctx.stopService(Intent(ctx, DownloadService::class.java))
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
             } catch (_: Throwable) {
+                // Fallback: direkt beenden.
+                try {
+                    ctx.stopService(Intent(ctx, DownloadService::class.java))
+                } catch (_: Throwable) {
+                }
             }
         }
     }
