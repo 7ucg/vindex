@@ -49,13 +49,13 @@
       }
       main { padding: 12px 12px calc(84px + var(--safe-bottom)); min-height: 60dvh; }
       #status { color: var(--muted); padding: 24px 8px; text-align: center; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--mincol, 120px), 1fr)); gap: 10px; }
       /* Virtualisiertes Grid: Außencontainer ist nur ein Höhen-Platzhalter, das sichtbare
          Fenster (.vwin) liegt absolut am berechneten Zeilen-Offset. */
       .virt { display: block; position: relative; }
       .vwin {
         position: absolute; left: 0; right: 0; top: 0;
-        display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px;
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--mincol, 120px), 1fr)); gap: 10px;
       }
       .card {
         background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
@@ -271,6 +271,10 @@
             <button data-mode="light">Hell</button>
           </div>
           <div class="sbtns" id="accents"></div>
+          <div class="sbtns" id="densities">
+            <button data-density="comfortable">Komfortabel</button>
+            <button data-density="compact">Kompakt</button>
+          </div>
         </div>
         <div class="srow">
           <h3>Diagnose</h3>

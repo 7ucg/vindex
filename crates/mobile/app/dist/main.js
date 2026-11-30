@@ -298,7 +298,8 @@ function measureV() {
     vrowH = 0;
     return;
   }
-  vcols = Math.max(1, Math.floor((w + VGAP) / (VMINCOL + VGAP)));
+  const mc = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--mincol"), 10) || VMINCOL;
+  vcols = Math.max(1, Math.floor((w + VGAP) / (mc + VGAP)));
   const cardW = (w - (vcols - 1) * VGAP) / vcols;
   vrowH = cardW * 1.5 + VGAP; // Karten im Poster-Format 2:3 → Höhe = Breite × 1.5
   vgridTop = gridEl.getBoundingClientRect().top + window.scrollY;
@@ -989,6 +990,8 @@ function applyTheme() {
   r.removeProperty("color-scheme");
   if (t.accent) r.setProperty("--accent", t.accent);
   else r.removeProperty("--accent");
+  // Spaltendichte: kompakt = schmalere Mindestbreite → mehr Spalten.
+  r.setProperty("--mincol", t.density === "compact" ? "100px" : "120px");
   const mode = curMode(t);
   if (mode === "amoled") {
     r.setProperty("--bg", "#000000");
@@ -1015,12 +1018,15 @@ function setTheme(patch) {
 }
 const accentsEl = document.getElementById("accents");
 const modesEl = document.getElementById("modes");
+const densitiesEl = document.getElementById("densities");
 function refreshTheme() {
   const t = readTheme();
   const cur = t.accent || "#7c5cff";
   [...accentsEl.children].forEach((b) => b.classList.toggle("on", b.dataset.accent === cur));
   const mode = curMode(t);
   [...modesEl.children].forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+  const density = t.density || "comfortable";
+  [...densitiesEl.children].forEach((b) => b.classList.toggle("on", b.dataset.density === density));
 }
 for (const c of ACCENTS) {
   const b = document.createElement("button");
@@ -1038,6 +1044,20 @@ for (const b of modesEl.children) {
   b.addEventListener("click", () => {
     setTheme({ mode: b.dataset.mode });
     refreshTheme();
+  });
+}
+for (const b of densitiesEl.children) {
+  b.addEventListener("click", () => {
+    setTheme({ density: b.dataset.density });
+    refreshTheme();
+    // Spaltenzahl geändert → virtualisiertes Grid neu vermessen.
+    if (gridEl.classList.contains("virt")) {
+      vPrevStart = -1;
+      vPrevEnd = -1;
+      measureV();
+      setGridHeight();
+      renderWindow();
+    }
   });
 }
 applyTheme();
