@@ -978,19 +978,30 @@ function readTheme() {
     return {};
   }
 }
+// Modus aus dem gespeicherten Theme (migriert alte {amoled:true}-Einträge).
+function curMode(t) {
+  return t.mode || (t.amoled ? "amoled" : "dark");
+}
 function applyTheme() {
   const t = readTheme();
   const r = document.documentElement.style;
+  for (const v of ["--bg", "--surface", "--surface2", "--line", "--text", "--muted"]) r.removeProperty(v);
+  r.removeProperty("color-scheme");
   if (t.accent) r.setProperty("--accent", t.accent);
   else r.removeProperty("--accent");
-  if (t.amoled) {
+  const mode = curMode(t);
+  if (mode === "amoled") {
     r.setProperty("--bg", "#000000");
     r.setProperty("--surface", "#0b0b0e");
     r.setProperty("--surface2", "#15151b");
-  } else {
-    r.removeProperty("--bg");
-    r.removeProperty("--surface");
-    r.removeProperty("--surface2");
+  } else if (mode === "light") {
+    r.setProperty("--bg", "#f6f5fb");
+    r.setProperty("--surface", "#ffffff");
+    r.setProperty("--surface2", "#eeecf7");
+    r.setProperty("--line", "rgba(20,16,40,.12)");
+    r.setProperty("--text", "#1b1830");
+    r.setProperty("--muted", "#6b6488");
+    r.setProperty("color-scheme", "light");
   }
 }
 function setTheme(patch) {
@@ -1003,12 +1014,13 @@ function setTheme(patch) {
   applyTheme();
 }
 const accentsEl = document.getElementById("accents");
-const amoledBtn = document.getElementById("amoled");
+const modesEl = document.getElementById("modes");
 function refreshTheme() {
   const t = readTheme();
   const cur = t.accent || "#7c5cff";
   [...accentsEl.children].forEach((b) => b.classList.toggle("on", b.dataset.accent === cur));
-  amoledBtn.textContent = t.amoled ? "AMOLED: an" : "AMOLED: aus";
+  const mode = curMode(t);
+  [...modesEl.children].forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
 }
 for (const c of ACCENTS) {
   const b = document.createElement("button");
@@ -1022,10 +1034,12 @@ for (const c of ACCENTS) {
   });
   accentsEl.append(b);
 }
-amoledBtn.addEventListener("click", () => {
-  setTheme({ amoled: !readTheme().amoled });
-  refreshTheme();
-});
+for (const b of modesEl.children) {
+  b.addEventListener("click", () => {
+    setTheme({ mode: b.dataset.mode });
+    refreshTheme();
+  });
+}
 applyTheme();
 
 document.getElementById("gear").addEventListener("click", () => {
