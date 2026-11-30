@@ -124,7 +124,10 @@
         background: var(--surface2); color: var(--text); min-width: 44px; height: 32px; border-radius: 10px;
         font-size: 14px; font-variant-numeric: tabular-nums; }
       #detail .ep .dl.on { color: var(--accent); border-color: var(--accent); }
-      #detail .epbar { display: flex; margin-top: 12px; }
+      #detail .epbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+      /* Ausgewählte Folge in der Mehrfachauswahl. */
+      #detail .ep.sel { border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
       #detail .seasondl { border: 1px solid var(--accent); background: transparent; color: var(--text);
         padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; }
       #detail .seasondl:active { filter: brightness(0.85); }

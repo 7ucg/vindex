@@ -439,11 +439,67 @@ function pad(n) {
 let curRows = [];
 let curPlayKey = null;
 
+// Mehrfachauswahl zum Herunterladen mehrerer Folgen.
+let selectMode = false;
+const selected = new Set(); // Episoden-URLs
+let curSeason = 0;
+let curAllBtn = null;
+let curSelBtn = null;
+
+function updateSelBar() {
+  if (!curAllBtn || !curSelBtn) return;
+  const seasonLabel = curSeason === 0 ? "⬇ Alle Filme" : "⬇ Ganze Staffel";
+  if (selectMode) {
+    curSelBtn.textContent = "Abbrechen";
+    curAllBtn.textContent = selected.size ? `⬇ Auswahl laden (${selected.size})` : seasonLabel;
+  } else {
+    curSelBtn.textContent = "☑ Auswählen";
+    curAllBtn.textContent = seasonLabel;
+  }
+}
+function setSelectMode(on) {
+  selectMode = on;
+  if (!on) {
+    selected.clear();
+    for (const r of curRows) {
+      r.row.classList.remove("sel");
+      r.dl.style.display = "";
+    }
+  } else {
+    for (const r of curRows) r.dl.style.display = "none";
+  }
+  updateSelBar();
+}
+function toggleSel(e, row) {
+  if (selected.has(e.url)) {
+    selected.delete(e.url);
+    row.classList.remove("sel");
+  } else {
+    selected.add(e.url);
+    row.classList.add("sel");
+  }
+  updateSelBar();
+}
+// Haupt-Button: im Auswahlmodus mit Auswahl → nur die Ausgewählten laden (und Modus
+// verlassen, damit die Zeilen-Buttons den Fortschritt zeigen), sonst ganze Staffel.
+function onAllBtn() {
+  if (selectMode && selected.size) {
+    const pick = curRows.filter((r) => selected.has(r.e.url));
+    setSelectMode(false);
+    for (const r of pick) enqueueDownload(r.e, r.dl);
+  } else {
+    downloadSeason();
+  }
+}
+
 async function loadEpisodes(season, btn) {
   [...dseasonsEl.children].forEach((b) => b.classList.toggle("on", b === btn));
   depsEl.replaceChildren();
   depsEl.textContent = "Lade Folgen …";
   curRows = [];
+  selectMode = false;
+  selected.clear();
+  curSeason = season;
   try {
     const eps = await invoke("episodes", { url: curUrl, season });
     depsEl.replaceChildren();
@@ -451,15 +507,20 @@ async function loadEpisodes(season, btn) {
       depsEl.textContent = "Keine Folgen.";
       return;
     }
-    // Steuerleiste: ganze Staffel / alle Filme laden.
+    // Steuerleiste: ganze Staffel / Auswahl laden.
     const bar = document.createElement("div");
     bar.className = "epbar";
     const allBtn = document.createElement("button");
     allBtn.className = "seasondl";
-    allBtn.textContent = season === 0 ? "⬇ Alle Filme" : "⬇ Ganze Staffel";
-    allBtn.addEventListener("click", downloadSeason);
-    bar.append(allBtn);
+    allBtn.addEventListener("click", onAllBtn);
+    const selBtn = document.createElement("button");
+    selBtn.className = "seasondl";
+    selBtn.addEventListener("click", () => setSelectMode(!selectMode));
+    bar.append(allBtn, selBtn);
     depsEl.append(bar);
+    curAllBtn = allBtn;
+    curSelBtn = selBtn;
+    updateSelBar();
     for (const e of eps) {
       const row = document.createElement("div");
       row.className = "ep";
@@ -477,9 +538,9 @@ async function loadEpisodes(season, btn) {
         enqueueDownload(e, dl);
       });
       row.append(n, et, dl);
-      row.addEventListener("click", () => playEpisode(e, n));
+      row.addEventListener("click", () => (selectMode ? toggleSel(e, row) : playEpisode(e, n)));
       depsEl.append(row);
-      curRows.push({ e, badge: n, dl });
+      curRows.push({ e, badge: n, dl, row });
     }
   } catch (err) {
     depsEl.textContent = "Fehler: " + err;
