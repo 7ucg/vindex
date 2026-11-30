@@ -683,7 +683,38 @@ async function loadEpisodes(season, btn) {
         enqueueDownload(e, dl);
       });
       row.append(n, et, dl);
-      row.addEventListener("click", () => (selectMode ? toggleSel(e, row) : playEpisode(e, n)));
+      // Langer Druck (oder Rechtsklick) → Hoster-Picker; kurzer Tap → Auto-Hoster abspielen.
+      // lpFired unterdrückt den Tap-Click, der nach dem Long-Press noch feuert.
+      let lpTimer = null;
+      let lpFired = false;
+      const startLP = () => {
+        lpFired = false;
+        lpTimer = setTimeout(() => {
+          lpTimer = null;
+          lpFired = true;
+          if (!selectMode) openHosterPicker(e, n);
+        }, 550);
+      };
+      const cancelLP = () => {
+        if (lpTimer) {
+          clearTimeout(lpTimer);
+          lpTimer = null;
+        }
+      };
+      row.addEventListener("touchstart", startLP, { passive: true });
+      row.addEventListener("touchend", cancelLP);
+      row.addEventListener("touchmove", cancelLP);
+      row.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        if (!selectMode) openHosterPicker(e, n);
+      });
+      row.addEventListener("click", () => {
+        if (lpFired) {
+          lpFired = false;
+          return;
+        }
+        selectMode ? toggleSel(e, row) : playEpisode(e, n);
+      });
       depsEl.append(row);
       curRows.push({ e, badge: n, dl, row });
     }
@@ -866,6 +897,97 @@ async function playEpisode(e, badge) {
   } finally {
     playing = false;
   }
+}
+
+// Einen bereits aufgelösten Stream abspielen (AniSkip dazu, nicht blockierend). Von
+// playEpisode (Auto-Hoster) und dem Hoster-Picker gemeinsam genutzt.
+async function playResolved(r, e, badge, label) {
+  const skips = await invoke("aniskip", {
+    url: e.url,
+    season: e.season,
+    episode: e.episode,
+  }).catch(() => []);
+  await invoke("play", {
+    url: r.url,
+    referer: r.referer,
+    skips: skips && skips.length ? JSON.stringify(skips) : null,
+    episodeKey: e.url,
+  });
+  curPlayKey = e.url;
+  badge.textContent = "▶";
+  setTimeout(() => (badge.textContent = label), 1500);
+}
+
+// Hoster-Picker: verfügbare Hoster der Folge laden und zur Wahl stellen. Nützlich,
+// wenn der Auto-Hoster klemmt oder man gezielt einen bestimmten will.
+let hosterMenuEl = null;
+async function openHosterPicker(e, badge) {
+  if (playing || hosterMenuEl) return;
+  const label = badge.textContent;
+  badge.textContent = "…";
+  let list;
+  try {
+    list = await invoke("episode_hosters", { url: e.url, lang: curLang });
+  } catch (err) {
+    badge.textContent = "✕";
+    ddescEl.textContent = "Hoster laden fehlgeschlagen: " + err;
+    setTimeout(() => (badge.textContent = label), 2500);
+    return;
+  }
+  badge.textContent = label;
+  if (!list || !list.length) {
+    ddescEl.textContent = "Keine Hoster gefunden.";
+    setTimeout(() => {
+      if (ddescEl.textContent === "Keine Hoster gefunden.") ddescEl.textContent = "";
+    }, 2500);
+    return;
+  }
+  showHosterMenu(list, e, badge, label);
+}
+function closeHosterMenu() {
+  if (hosterMenuEl) {
+    hosterMenuEl.remove();
+    hosterMenuEl = null;
+  }
+}
+function showHosterMenu(list, e, badge, label) {
+  closeHosterMenu();
+  const back = document.createElement("div");
+  back.className = "hostback";
+  const menu = document.createElement("div");
+  menu.className = "hostmenu";
+  const h = document.createElement("div");
+  h.className = "hosttitle";
+  h.textContent = "Hoster wählen";
+  menu.append(h);
+  for (const o of list) {
+    const b = document.createElement("button");
+    b.className = "hostitem";
+    b.textContent = o.hoster;
+    b.addEventListener("click", async () => {
+      closeHosterMenu();
+      if (playing) return;
+      playing = true;
+      badge.textContent = "…";
+      try {
+        const r = await invoke("resolve_hoster", { hoster: o.hoster, embed: o.embed });
+        await playResolved(r, e, badge, label);
+      } catch (err) {
+        badge.textContent = "✕";
+        ddescEl.textContent = "Konnte nicht abspielen: " + err;
+        setTimeout(() => (badge.textContent = label), 2500);
+      } finally {
+        playing = false;
+      }
+    });
+    menu.append(b);
+  }
+  back.append(menu);
+  back.addEventListener("click", (ev) => {
+    if (ev.target === back) closeHosterMenu();
+  });
+  document.body.append(back);
+  hosterMenuEl = back;
 }
 
 async function openDetail(url, title) {

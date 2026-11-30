@@ -116,6 +116,25 @@
         position: fixed; inset: 0; z-index: 20; background: var(--bg);
         display: flex; flex-direction: column;
       }
+      /* Hoster-Picker (Long-Press auf eine Folge) */
+      .hostback {
+        position: fixed; inset: 0; z-index: 40;
+        background: color-mix(in srgb, #000 55%, transparent);
+        display: flex; align-items: flex-end; justify-content: center;
+        padding: 0 0 calc(16px + var(--safe-bottom));
+      }
+      .hostmenu {
+        width: min(440px, 92vw); background: var(--surface); border: 1px solid var(--line);
+        border-radius: 16px; padding: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.5);
+      }
+      .hosttitle { color: var(--muted); font-size: 12.5px; font-weight: 600; padding: 6px 8px 10px; }
+      .hostitem {
+        display: block; width: 100%; text-align: left; border: 1px solid var(--line);
+        background: var(--surface2); color: var(--text); font-size: 15px; font-weight: 600;
+        padding: 13px 14px; border-radius: 11px; margin-bottom: 8px;
+      }
+      .hostitem:last-child { margin-bottom: 0; }
+      .hostitem:active { border-color: var(--accent); }
       #detail .dhead {
         position: sticky; top: 0; display: flex; align-items: center; gap: 10px;
         padding: calc(var(--safe-top) + 10px) 12px 10px;
