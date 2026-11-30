@@ -469,6 +469,7 @@ async function doSearch(kw) {
 const detailEl = document.getElementById("detail");
 const dtitleEl = document.getElementById("dtitle");
 const dstarEl = document.getElementById("dstar");
+const dmetaEl = document.getElementById("dmeta");
 const ddescEl = document.getElementById("ddesc");
 const dseasonsEl = document.getElementById("dseasons");
 const depsEl = document.getElementById("deps");
@@ -730,12 +731,22 @@ async function openDetail(url, title) {
   dtitleEl.textContent = title;
   dstarEl.classList.toggle("on", wlHas(url));
   dstarEl.textContent = wlHas(url) ? "★" : "☆";
+  dmetaEl.textContent = "";
   ddescEl.textContent = "";
   dseasonsEl.replaceChildren();
   depsEl.replaceChildren();
   detailEl.hidden = false;
   // Beschreibung (parallel, nicht blockierend).
-  invoke("title_meta", { url }).then((d) => (ddescEl.textContent = d || "")).catch(() => {});
+  invoke("title_meta", { url })
+    .then((m) => {
+      ddescEl.textContent = (m && m.description) || "";
+      const parts = [];
+      if (m && m.year) parts.push(m.year);
+      if (m && typeof m.rating === "number") parts.push("★ " + m.rating.toFixed(1));
+      if (m && m.genres && m.genres.length) parts.push(m.genres.slice(0, 4).join(", "));
+      dmetaEl.textContent = parts.join("  ·  ");
+    })
+    .catch(() => {});
   // Staffeln laden, erste Staffel direkt öffnen.
   depsEl.textContent = "Lade Staffeln …";
   try {

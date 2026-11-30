@@ -133,11 +133,27 @@ async fn episodes(
         .collect())
 }
 
-/// Kurzbeschreibung eines Titels (für die Detailseite).
+/// Reiche Metadaten eines Titels für die Detailseite.
+#[derive(Serialize)]
+struct TitleInfo {
+    description: String,
+    year: Option<String>,
+    rating: Option<f32>,
+    votes: Option<u32>,
+    genres: Vec<String>,
+}
+
+/// Metadaten eines Titels (Beschreibung, Jahr, Bewertung, Genres) für die Detailseite.
 #[tauri::command]
-async fn title_meta(url: String, backend: tauri::State<'_, Backend>) -> Result<String, String> {
+async fn title_meta(url: String, backend: tauri::State<'_, Backend>) -> Result<TitleInfo, String> {
     let m = backend.title_meta(&url).await.map_err(|e| e.to_string())?;
-    Ok(m.description.unwrap_or_default())
+    Ok(TitleInfo {
+        description: m.description.unwrap_or_default(),
+        year: m.year,
+        rating: m.rating,
+        votes: m.votes,
+        genres: m.genres,
+    })
 }
 
 /// Poster eines Titels als `data:`-URI (für das Grid). Die Poster-URL kommt aus dem
