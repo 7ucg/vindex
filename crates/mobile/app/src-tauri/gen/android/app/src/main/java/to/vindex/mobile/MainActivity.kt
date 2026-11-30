@@ -44,18 +44,23 @@ class MainActivity : TauriActivity() {
 
   // „play_uri"-Extra (aus der Fertig-Notification) als Pending-Play-Marker ablegen.
   // MainActivity ist exportiert (Launcher) → eine fremde App könnte einen Intent mit
-  // beliebigem play_uri schicken. Darum defense-in-depth am Eingang: nur die eigene
-  // PLAY-Action akzeptieren und die URI-Form lokal grob prüfen (content://, Länge, keine
-  // Steuerzeichen), bevor etwas gemerkt wird. Der play-Command bleibt der eigentliche
-  // Gate (nur MediaStore-Video-URIs bzw. SAF-Baum-Dokumente).
+  // beliebigem play_uri schicken, und die Action allein ist keine Vertrauensgrenze.
+  // Darum wird die URI hier gegen GENAU die Formen geprüft, die auch der play-Command
+  // zulässt: eine MediaStore-Video-URI (content://media/<vol>/video/media/<id>) ODER ein
+  // Dokument unter dem eigenen SAF-Baum (SafStore.isUnderTree). Ein gefälschter Intent
+  // kann damit nur eine URI setzen, die play ohnehin abspielen würde — kein Zusatz-Risiko.
   private fun handlePlayIntent(intent: android.content.Intent?) {
     if (intent?.action != "to.vindex.mobile.PLAY") return
     val uri = intent.getStringExtra("play_uri") ?: return
-    val ok = uri.isNotEmpty() &&
-      uri.length <= 2048 &&
-      uri.startsWith("content://") &&
-      uri.none { it.isISOControl() }
-    if (ok) AppPrefs.setPendingPlay(this, uri)
+    if (isAllowedPlayUri(uri)) AppPrefs.setPendingPlay(this, uri)
+  }
+
+  private fun isAllowedPlayUri(uri: String): Boolean {
+    if (uri.isEmpty() || uri.length > 2048 || uri.any { it.isISOControl() }) return false
+    // MediaStore-Video: content://media/<vol>/video/media/<id> (vol alnum/_, id nur Ziffern).
+    if (Regex("^content://media/[A-Za-z0-9_]+/video/media/[0-9]+$").matches(uri)) return true
+    // Oder ein Dokument unter dem vom Nutzer gewählten SAF-Baum.
+    return SafStore.isUnderTree(this, uri)
   }
 
   override fun onDestroy() {

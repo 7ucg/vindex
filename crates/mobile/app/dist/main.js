@@ -227,6 +227,7 @@ const fGenreEl = document.getElementById("fgenre");
 const fYearEl = document.getElementById("fyear");
 const fLangEl = document.getElementById("flang");
 const fStatusEl = document.getElementById("fstatus");
+const fLibEl = document.getElementById("flib");
 
 // Jahr-Dropdown einmalig füllen (1970 … aktuelles Jahr, neueste zuerst).
 (function fillYears() {
@@ -240,12 +241,27 @@ const fStatusEl = document.getElementById("fstatus");
 // damit das bloße Umschalten A–Z↔Z–A nicht neu lädt).
 let baseHits = [];
 
-// Nur A–Z/Z–A sortiert der Client; die Server-Sorts liefert discover schon geordnet.
+// Alle URLs, die „in der Bibliothek" zählen: Merkliste + Weiterschauen + Sammlungen.
+function libraryUrls() {
+  const s = new Set();
+  for (const u of Object.keys(readWL())) s.add(u);
+  for (const u of Object.keys(readCW())) s.add(u);
+  for (const c of readColl()) for (const it of c.items || []) s.add(it.url);
+  return s;
+}
+
+// Client-Sicht auf die Basisliste: „In Bibliothek"-Filter (lokal) + A–Z/Z–A-Sort
+// (die Server-Sorts liefert discover schon geordnet).
 function clientSorted(hits) {
+  let out = hits;
+  if (fLibEl && fLibEl.value === "lib") {
+    const lib = libraryUrls();
+    out = out.filter((h) => lib.has(h.url));
+  }
   const s = fSortEl.value;
-  if (s === "az") return [...hits].sort((a, b) => a.title.localeCompare(b.title));
-  if (s === "za") return [...hits].sort((a, b) => b.title.localeCompare(a.title));
-  return hits;
+  if (s === "az") return [...out].sort((a, b) => a.title.localeCompare(b.title));
+  if (s === "za") return [...out].sort((a, b) => b.title.localeCompare(a.title));
+  return out;
 }
 
 // Aktive (gesetzte) Selects farblich markieren; Sort ist „aktiv", sobald ≠ A–Z.
@@ -255,6 +271,7 @@ function markActive() {
   fYearEl.classList.toggle("active", !!fYearEl.value);
   fLangEl.classList.toggle("active", !!fLangEl.value);
   fStatusEl.classList.toggle("active", !!fStatusEl.value);
+  if (fLibEl) fLibEl.classList.toggle("active", !!fLibEl.value);
 }
 
 // A–Z/Z–A → kein Server-Sort; sonst der gewählte Wert.
@@ -274,6 +291,7 @@ function resetFiltersFor(p) {
   fLangEl.value = "";
   fStatusEl.value = "";
   fStatusEl.hidden = p !== "aniworld";
+  if (fLibEl) fLibEl.value = "";
   markActive();
 }
 
@@ -313,6 +331,13 @@ for (const el of [fGenreEl, fYearEl, fLangEl, fStatusEl]) {
   el.addEventListener("change", () => {
     prevServerSort = serverSort();
     applyFilters();
+  });
+}
+// „In Bibliothek": rein lokaler Filter auf die vorhandene Basisliste (kein Netz).
+if (fLibEl) {
+  fLibEl.addEventListener("change", () => {
+    markActive();
+    render(clientSorted(baseHits), PORTALS[portal]);
   });
 }
 
@@ -970,7 +995,7 @@ function showHosterMenu(list, e, badge, label) {
       playing = true;
       badge.textContent = "…";
       try {
-        const r = await invoke("resolve_hoster", { hoster: o.hoster, embed: o.embed });
+        const r = await invoke("resolve_hoster", { url: e.url, hoster: o.hoster, lang: curLang });
         await playResolved(r, e, badge, label);
       } catch (err) {
         badge.textContent = "✕";

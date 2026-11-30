@@ -507,22 +507,37 @@ async fn episode_hosters(
     Ok(out)
 }
 
-/// Löst einen gezielt gewählten Hoster (Name + Embed-URL) zur Stream-URL auf. Die
-/// Embed-URL wird wie in `play` fail-closed als externe http(s)-URL validiert
-/// (SSRF-Schutz: kein interner Host/IP), auch wenn sie normal aus `episode_hosters` kommt.
+/// Löst einen gezielt gewählten Hoster einer Episode zur Stream-URL auf. Die Embed-URL
+/// wird NICHT vom Frontend übernommen (SSRF-Schutz), sondern server-seitig aus
+/// `providers(url)` neu abgeleitet: `providers` erzwingt `validate_source_url` (nur die
+/// unterstützten Portale), und nur ein Embed, das dort zum gewählten Hoster steht, wird
+/// aufgelöst. So kann über IPC keine beliebige URL in den Resolver/Stufe-3-WebView
+/// geschleust werden. `url` + `hoster` (+ `lang`) sind die einzigen Eingaben.
 #[tauri::command]
 async fn resolve_hoster(
+    url: String,
     hoster: String,
-    embed: String,
+    lang: Option<String>,
     backend: tauri::State<'_, Backend>,
 ) -> Result<StreamInfo, String> {
-    use vindex_desktop::core::model::Hoster;
+    use std::str::FromStr;
+    use vindex_desktop::core::model::{Hoster, Language};
     let h =
         Hoster::from_site_name(&hoster).ok_or_else(|| format!("unbekannter Hoster: {hoster}"))?;
-    let embed = vindex_desktop::core::http::validate_external_url(&embed)
-        .map_err(|e| format!("Embed-URL: {e}"))?;
+    // Embed ausschließlich aus der (quell-validierten) Provider-Map — nie vom Caller.
+    let links = backend.providers(&url).await.map_err(|e| e.to_string())?;
+    let want = lang
+        .as_deref()
+        .filter(|l| !l.is_empty())
+        .and_then(|l| Language::from_str(l).ok());
+    let map = want
+        .and_then(|l| links.by_language.get(&l))
+        .or_else(|| links.by_language.values().next());
+    let embed = map
+        .and_then(|m| m.get(&h))
+        .ok_or_else(|| "Hoster für diese Folge nicht verfügbar".to_string())?;
     let r = backend
-        .resolve_stream(h, &embed)
+        .resolve_stream(h, embed)
         .await
         .map_err(|e| e.to_string())?;
     Ok(StreamInfo {
