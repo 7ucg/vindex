@@ -157,6 +157,9 @@
         padding: 9px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; }
       .sbtns button.primary { background: var(--accent); border-color: transparent; color: #fff; }
       .sbtns button:active { filter: brightness(0.85); }
+      .swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--line);
+        padding: 0; }
+      .swatch.on { outline: 2px solid #fff; outline-offset: 2px; border-color: transparent; }
     </style>
   </head>
   <body>
@@ -254,6 +257,14 @@
           <p>DNS: <span class="val" id="netdns">—</span></p>
           <p>Anti-Bot: <span class="val" id="netimp">—</span></p>
           <p>Stufe 3 (WebView): <span class="val" id="netstage3">—</span></p>
+        </div>
+        <div class="srow">
+          <h3>Darstellung</h3>
+          <p>Akzentfarbe und AMOLED-Schwarz (reines Schwarz, spart Strom auf OLED).</p>
+          <div class="sbtns" id="accents"></div>
+          <div class="sbtns">
+            <button id="amoled">AMOLED: aus</button>
+          </div>
         </div>
       </div>
     </div>

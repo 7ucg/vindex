@@ -921,11 +921,73 @@ async function refreshNet() {
   }
 }
 
+// ---- Darstellung (Akzentfarbe + AMOLED) --------------------------------------
+// Rein lokal; setzt CSS-Variablen auf <html> (schlägt die :root-Defaults).
+const THEME_KEY = "vindex:theme";
+const ACCENTS = ["#7c5cff", "#ff4d9d", "#32d583", "#4cc2ff", "#ffa94d"];
+function readTheme() {
+  try {
+    return JSON.parse(localStorage.getItem(THEME_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function applyTheme() {
+  const t = readTheme();
+  const r = document.documentElement.style;
+  if (t.accent) r.setProperty("--accent", t.accent);
+  else r.removeProperty("--accent");
+  if (t.amoled) {
+    r.setProperty("--bg", "#000000");
+    r.setProperty("--surface", "#0b0b0e");
+    r.setProperty("--surface2", "#15151b");
+  } else {
+    r.removeProperty("--bg");
+    r.removeProperty("--surface");
+    r.removeProperty("--surface2");
+  }
+}
+function setTheme(patch) {
+  const t = { ...readTheme(), ...patch };
+  try {
+    localStorage.setItem(THEME_KEY, JSON.stringify(t));
+  } catch {
+    /* flüchtig */
+  }
+  applyTheme();
+}
+const accentsEl = document.getElementById("accents");
+const amoledBtn = document.getElementById("amoled");
+function refreshTheme() {
+  const t = readTheme();
+  const cur = t.accent || "#7c5cff";
+  [...accentsEl.children].forEach((b) => b.classList.toggle("on", b.dataset.accent === cur));
+  amoledBtn.textContent = t.amoled ? "AMOLED: an" : "AMOLED: aus";
+}
+for (const c of ACCENTS) {
+  const b = document.createElement("button");
+  b.className = "swatch";
+  b.dataset.accent = c;
+  b.style.background = c;
+  b.setAttribute("aria-label", "Akzentfarbe " + c);
+  b.addEventListener("click", () => {
+    setTheme({ accent: c });
+    refreshTheme();
+  });
+  accentsEl.append(b);
+}
+amoledBtn.addEventListener("click", () => {
+  setTheme({ amoled: !readTheme().amoled });
+  refreshTheme();
+});
+applyTheme();
+
 document.getElementById("gear").addEventListener("click", () => {
   settingsEl.hidden = false;
   refreshSaf();
   refreshIndex();
   refreshNet();
+  refreshTheme();
 });
 document.getElementById("sback").addEventListener("click", () => {
   settingsEl.hidden = true;
