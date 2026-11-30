@@ -41,6 +41,10 @@ class PlayerActivity : ComponentActivity() {
 
     private val skips = mutableListOf<Skip>()
 
+    // Sleep-Timer: 0 = aus, sonst Minuten bis Pause + Schließen.
+    private var sleepMin = 0
+    private var sleepRunnable: Runnable? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -85,6 +89,20 @@ class PlayerActivity : ComponentActivity() {
         lp.gravity = Gravity.BOTTOM or Gravity.END
         lp.setMargins(0, 0, dp(24), dp(96))
         root.addView(skipBtn, lp)
+
+        // Sleep-Timer-Button (oben rechts): tippt durch 0/15/30/45/60 min.
+        val sleepBtn = Button(this)
+        sleepBtn.text = "💤"
+        sleepBtn.alpha = 0.75f
+        val slp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+        )
+        slp.gravity = Gravity.TOP or Gravity.END
+        slp.setMargins(0, dp(16), dp(12), 0)
+        root.addView(sleepBtn, slp)
+        sleepBtn.setOnClickListener { cycleSleep(sleepBtn) }
+
         setContentView(root)
 
         val http = DefaultHttpDataSource.Factory()
@@ -128,6 +146,29 @@ class PlayerActivity : ComponentActivity() {
         player = p
 
         if (skips.isNotEmpty()) startSkipWatcher(skipBtn)
+    }
+
+    // Sleep-Timer weiterschalten: 0→15→30→45→60→0. Bei Ablauf pausieren und schließen.
+    private fun cycleSleep(btn: Button) {
+        sleepMin = when (sleepMin) {
+            0 -> 15
+            15 -> 30
+            30 -> 45
+            45 -> 60
+            else -> 0
+        }
+        sleepRunnable?.let { ui.removeCallbacks(it) }
+        if (sleepMin > 0) {
+            btn.text = "💤 ${sleepMin}m"
+            val r = Runnable {
+                player?.pause()
+                finish()
+            }
+            sleepRunnable = r
+            ui.postDelayed(r, sleepMin * 60_000L)
+        } else {
+            btn.text = "💤"
+        }
     }
 
     private fun resumePrefs() = getSharedPreferences("vindex_resume", MODE_PRIVATE)
