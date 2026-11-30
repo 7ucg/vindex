@@ -887,6 +887,33 @@ fn downloaded_flags(title: String, eps: Vec<EpRef>) -> Result<Vec<bool>, String>
         .collect())
 }
 
+/// Löscht GENAU EINE heruntergeladene Datei anhand ihrer vollständigen content-URI
+/// (aus dem Bibliothek-Listing). Streng validiert; nie ein breites/tabellen-weites Delete.
+#[tauri::command]
+fn delete_download(uri: String) -> Result<bool, String> {
+    if !uri.starts_with("content://") || uri.len() > 4096 || uri.chars().any(|c| c.is_control()) {
+        return Err("ungültige URI".into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        Ok(matches!(
+            call_app_static(
+                "to.vindex.mobile.DownloadExport",
+                true,
+                "deleteUri",
+                "(Landroid/content/Context;Ljava/lang/String;)Z",
+                &[&uri],
+                AppRet::Bool,
+            ),
+            AppOut::Bool(true)
+        ))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(false)
+    }
+}
+
 /// Öffnet den SAF-Ordnerpicker (ACTION_OPEN_DOCUMENT_TREE) für einen eigenen
 /// Download-Zielordner. Die Auswahl wird mit persistierter Erlaubnis gemerkt; das
 /// Ergebnis danach über `saf_status` abfragen (der Picker ist asynchron).
@@ -1679,6 +1706,7 @@ pub fn run() {
             download,
             downloads,
             downloaded_flags,
+            delete_download,
             saf_pick,
             saf_status,
             saf_clear,

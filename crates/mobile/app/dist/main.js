@@ -1209,7 +1209,21 @@ async function loadLibrary(btn) {
       const s = document.createElement("div");
       s.className = "s";
       s.textContent = "Offline";
-      card.append(t, s);
+      const x = document.createElement("button");
+      x.className = "rm";
+      x.textContent = "✕";
+      x.setAttribute("aria-label", "Löschen");
+      x.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        // Genau diese eine Datei löschen (vollständige URI).
+        try {
+          await invoke("delete_download", { uri: it.uri });
+        } catch (_) {
+          /* egal */
+        }
+        loadLibrary(btn);
+      });
+      card.append(t, s, x);
       card.addEventListener("click", () => playLocal(it.uri, card));
       frag.append(card);
     }

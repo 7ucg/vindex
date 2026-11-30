@@ -8,13 +8,32 @@ package to.vindex.mobile
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
 object DownloadExport {
+    // Löscht GENAU EINE Datei anhand ihrer vollständigen content-URI (kein breites Delete):
+    // MediaStore-URI (authority "media") per ContentResolver, SAF-Dokument-URI per
+    // DocumentsContract. Gibt zurück, ob etwas gelöscht wurde.
+    @JvmStatic
+    fun deleteUri(context: Context, uriString: String): Boolean {
+        return try {
+            val uri = Uri.parse(uriString)
+            when (uri.authority) {
+                "media" -> context.contentResolver.delete(uri, null, null) > 0
+                null -> false
+                else -> DocumentsContract.deleteDocument(context.contentResolver, uri)
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     // Listet die exportierten Downloads (Movies/vindex) als JSON `[{name, uri}]`.
     // Ohne READ_MEDIA_VIDEO sieht die App ihre EIGENEN MediaStore-Eintraege.
     @JvmStatic
