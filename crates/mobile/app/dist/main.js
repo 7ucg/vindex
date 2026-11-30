@@ -1042,12 +1042,62 @@ for (const b of modesEl.children) {
 }
 applyTheme();
 
+// Diagnose: redigierter Status zum Melden (keine URLs/Namen/Secrets).
+async function refreshDiag() {
+  const el = document.getElementById("diag");
+  const lines = ["vindex Android"];
+  try {
+    const s = await invoke("index_status");
+    lines.push(`Index: ${s.ready ? "ja" : "nein"} (ani ${s.aniworld}, serien ${s.serienstream}, filmo ${s.filmo})`);
+  } catch (_) {
+    lines.push("Index: ?");
+  }
+  try {
+    const n = await invoke("net_status");
+    lines.push(`Netz: DNS ${n.dns}, Impersonate ${n.impersonate ? "an" : "aus"}, Stufe3 ${n.stage3 ? "bereit" : "-"}`);
+  } catch (_) {
+    /* egal */
+  }
+  try {
+    const saf = await invoke("saf_status");
+    lines.push(`Download-Ziel: ${saf ? "eigener Ordner (privat)" : "Movies/vindex (öffentlich)"}`);
+  } catch (_) {
+    /* egal */
+  }
+  lines.push("UA: " + navigator.userAgent);
+  el.textContent = lines.join("\n");
+}
+document.getElementById("diagcopy").addEventListener("click", async () => {
+  const btn = document.getElementById("diagcopy");
+  const text = document.getElementById("diag").textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "Kopiert ✓";
+  } catch (_) {
+    // Fallback: Text markieren, damit der Nutzer manuell kopieren kann.
+    try {
+      const r = document.createRange();
+      r.selectNodeContents(document.getElementById("diag"));
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      btn.textContent = "markiert";
+    } catch (_e) {
+      /* egal */
+    }
+  }
+  setTimeout(() => {
+    btn.textContent = "Kopieren";
+  }, 2500);
+});
+
 document.getElementById("gear").addEventListener("click", () => {
   settingsEl.hidden = false;
   refreshSaf();
   refreshIndex();
   refreshNet();
   refreshTheme();
+  refreshDiag();
 });
 document.getElementById("sback").addEventListener("click", () => {
   settingsEl.hidden = true;

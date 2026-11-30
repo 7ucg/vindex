@@ -160,6 +160,10 @@
       .swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--line);
         padding: 0; }
       .swatch.on { outline: 2px solid #fff; outline-offset: 2px; border-color: transparent; }
+      .diag { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--surface2);
+        border: 1px solid var(--line); color: var(--muted); font-size: 11.5px; line-height: 1.5;
+        white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto;
+        user-select: text; -webkit-user-select: text; font-family: ui-monospace, monospace; }
     </style>
   </head>
   <body>
@@ -267,6 +271,14 @@
             <button data-mode="light">Hell</button>
           </div>
           <div class="sbtns" id="accents"></div>
+        </div>
+        <div class="srow">
+          <h3>Diagnose</h3>
+          <p>Technischer Status zum Melden von Problemen — ohne persönliche Daten.</p>
+          <pre class="diag" id="diag">…</pre>
+          <div class="sbtns">
+            <button id="diagcopy">Kopieren</button>
+          </div>
         </div>
       </div>
     </div>
