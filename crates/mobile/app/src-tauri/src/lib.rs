@@ -620,68 +620,34 @@ fn fg_download_stop() {
 }
 
 /// Abschluss-Notification nach erfolgreichem Download (`DownloadService.complete`).
+/// `play_uri` = content-URI der Datei (leer = keine „Abspielen"-Aktion).
 #[cfg(target_os = "android")]
-fn fg_download_complete(text: &str) {
+fn fg_download_complete(text: &str, play_uri: &str) {
     let _ = call_app_static(
         "to.vindex.mobile.DownloadService",
         true,
         "complete",
-        "(Landroid/content/Context;Ljava/lang/String;)V",
-        &[text],
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+        &[text, play_uri],
         AppRet::Void,
     );
 }
 
 /// Exportiert die fertige Datei ins öffentliche `Movies/vindex` (MediaStore,
-/// `DownloadExport.toMovies`). `true` bei Erfolg. Android-only.
+/// `DownloadExport.toMovies`) und gibt die content-URI zurück (leer bei Fehler). Android-only.
 #[cfg(target_os = "android")]
-fn export_to_movies(src_path: &str, display_name: &str) -> bool {
-    use jni::objects::{JClass, JObject, JValue};
-    use jni::signature::RuntimeMethodSignature;
-    use jni::sys::jobject;
-    let ctx = ndk_context::android_context();
-    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
-    let raw_ctx = ctx.context();
-    let res: Result<bool, jni::errors::Error> = vm.attach_current_thread(|env| {
-        let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
-        let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
-        let loader = env
-            .call_method(
-                &context,
-                jni::jni_str!("getClassLoader"),
-                gcl.method_signature(),
-                &[],
-            )?
-            .l()?;
-        let cname: JObject = env.new_string("to.vindex.mobile.DownloadExport")?.into();
-        let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
-        let class_obj = env
-            .call_method(
-                &loader,
-                jni::jni_str!("loadClass"),
-                lc.method_signature(),
-                &[JValue::Object(&cname)],
-            )?
-            .l()?;
-        let class = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
-        let jsrc: JObject = env.new_string(src_path)?.into();
-        let jname: JObject = env.new_string(display_name)?.into();
-        let sig = RuntimeMethodSignature::from_str(
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z",
-        )?;
-        env.call_static_method(
-            &class,
-            jni::jni_str!("toMovies"),
-            sig.method_signature(),
-            &[
-                JValue::Object(&context),
-                JValue::Object(&jsrc),
-                JValue::Object(&jname),
-            ],
-        )?
-        .z()
-    });
-    res.unwrap_or(false)
+fn export_to_movies(src_path: &str, display_name: &str) -> String {
+    match call_app_static(
+        "to.vindex.mobile.DownloadExport",
+        true,
+        "toMovies",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        &[src_path, display_name],
+        AppRet::Str,
+    ) {
+        AppOut::Str(u) => u,
+        _ => String::new(),
+    }
 }
 
 /// Rückgabetyp-Wahl für [`call_app_static`].
@@ -940,50 +906,58 @@ async fn download(
     #[cfg(not(target_os = "android"))]
     let _ = remaining;
     let path = result.map_err(|e| e.to_string())?;
-    // Erfolgreich geladen → Abschluss-Notification (nützlich bei Hintergrund-Downloads).
-    #[cfg(target_os = "android")]
-    fg_download_complete(&marker);
     // Zielordner-Export: ist ein eigener SAF-Ordner gesetzt, kommt die Datei dort hin
     // (privat, nutzergewählt); sonst ins öffentliche Movies/vindex (sichtbar in
-    // Dateimanager/Galerie). Klappt der Export, die app-private Kopie löschen.
+    // Dateimanager/Galerie). Klappt der Export, die app-private Kopie löschen. Die
+    // content-URI der Datei wandert danach in die Fertig-Notification („Abspielen").
     #[cfg(target_os = "android")]
-    {
+    let display = {
         let name = format!("{marker}.mkv");
         let src = path.to_string_lossy().into_owned();
-        match saf_tree_state() {
+        // (Anzeige-Pfad, content-URI für „Abspielen"; leer = keine Play-Aktion)
+        let (disp, play_uri): (String, String) = match saf_tree_state() {
             // Eigener Ordner gesetzt → dorthin (privat, nutzergewählt).
             Some(true) => {
-                let exported = matches!(
-                    call_app_static(
-                        "to.vindex.mobile.SafStore",
-                        true,
-                        "export",
-                        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                        &[&src, &name, "video/x-matroska"],
-                        AppRet::Str,
-                    ),
-                    AppOut::Str(ref u) if !u.is_empty()
-                );
-                if exported {
+                let uri = match call_app_static(
+                    "to.vindex.mobile.SafStore",
+                    true,
+                    "export",
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                    &[&src, &name, "video/x-matroska"],
+                    AppRet::Str,
+                ) {
+                    AppOut::Str(u) if !u.is_empty() => u,
+                    _ => String::new(),
+                };
+                if !uri.is_empty() {
                     let _ = std::fs::remove_file(&path);
-                    return Ok(format!("Ordner/{name}"));
+                    (format!("Ordner/{name}"), uri)
+                } else {
+                    // SAF gesetzt, Export scheiterte → app-private Datei behalten.
+                    (src, String::new())
                 }
-                // SAF gesetzt, Export scheiterte → app-private Datei behalten.
-                return Ok(src);
             }
             // Zustand unklar (JNI-Fehler) → NICHT öffentlich exportieren (Privacy
             // fail-closed), Datei app-privat lassen.
-            None => return Ok(src),
+            None => (src, String::new()),
             // Definitiv kein eigener Ordner → öffentlich sichtbar (Movies/vindex).
             Some(false) => {
-                if export_to_movies(&src, &name) {
+                let uri = export_to_movies(&src, &name);
+                if !uri.is_empty() {
                     let _ = std::fs::remove_file(&path);
-                    return Ok(format!("Movies/vindex/{name}"));
+                    (format!("Movies/vindex/{name}"), uri)
+                } else {
+                    (src, String::new())
                 }
             }
-        }
-    }
-    Ok(path.to_string_lossy().into_owned())
+        };
+        // Abschluss-Notification mit „Abspielen" (nützlich bei Hintergrund-Downloads).
+        fg_download_complete(&marker, &play_uri);
+        disp
+    };
+    #[cfg(not(target_os = "android"))]
+    let display = path.to_string_lossy().into_owned();
+    Ok(display)
 }
 
 /// Listet die exportierten Downloads als JSON-Array `[{name, uri}]`. Quelle je nach
@@ -1168,6 +1142,33 @@ fn playback_ended() -> Result<String, String> {
                 "to.vindex.mobile.AppPrefs",
                 true,
                 "takeLastEnded",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[],
+                AppRet::Str,
+            ) {
+                AppOut::Str(s) => s,
+                _ => String::new(),
+            },
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(String::new())
+    }
+}
+
+/// Holt (und löscht) die content-URI einer eben geladenen Datei, die über die
+/// „Abspielen"-Notification angetippt wurde. "" = nichts offen. Das Frontend spielt sie
+/// beim Vordergrund-Wechsel offline ab.
+#[tauri::command]
+fn take_pending_play() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        Ok(
+            match call_app_static(
+                "to.vindex.mobile.AppPrefs",
+                true,
+                "takePendingPlay",
                 "(Landroid/content/Context;)Ljava/lang/String;",
                 &[],
                 AppRet::Str,
@@ -1884,6 +1885,7 @@ pub fn run() {
             saf_status,
             saf_clear,
             playback_ended,
+            take_pending_play,
             resume_list,
             resume_clear,
             net_status,

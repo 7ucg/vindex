@@ -8,6 +8,7 @@ package to.vindex.mobile
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -112,19 +113,31 @@ class DownloadService : Service() {
         const val DONE_ID = 43
 
         // Nach erfolgreichem Download eine abschließende (nicht-laufende) Notification zeigen —
-        // praktisch, wenn der Nutzer die App während des Downloads verlassen hat.
+        // praktisch, wenn der Nutzer die App während des Downloads verlassen hat. Ist die
+        // content-URI der Datei bekannt (playUri), bekommt die Notification eine
+        // „Abspielen"-Aktion + Tap-Intent, der die App öffnet und offline abspielt.
         @JvmStatic
-        fun complete(ctx: Context, text: String) {
+        fun complete(ctx: Context, text: String, playUri: String) {
             ensureChannel(ctx)
             try {
-                val n = NotificationCompat.Builder(ctx, CHANNEL)
+                val b = NotificationCompat.Builder(ctx, CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
                     .setContentTitle("Download fertig")
                     .setContentText(text)
                     .setAutoCancel(true)
                     .setOngoing(false)
-                    .build()
-                ctx.getSystemService(NotificationManager::class.java).notify(DONE_ID, n)
+                if (playUri.isNotEmpty()) {
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+                    val i = Intent(ctx, MainActivity::class.java)
+                        .setAction("to.vindex.mobile.PLAY")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra("play_uri", playUri)
+                    val pi = PendingIntent.getActivity(ctx, playUri.hashCode(), i, flags)
+                    b.setContentIntent(pi)
+                    b.addAction(android.R.drawable.ic_media_play, "Abspielen", pi)
+                }
+                ctx.getSystemService(NotificationManager::class.java).notify(DONE_ID, b.build())
             } catch (_: Throwable) {
             }
         }

@@ -19,6 +19,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     current = this
+    handlePlayIntent(intent)
     // Android 13+: Runtime-Erlaubnis fuer die Download-Fortschritts-Notification.
     // Ohne sie laeuft der Foreground-Service zwar, die Notification bleibt aber
     // unsichtbar.
@@ -31,6 +32,20 @@ class MainActivity : TauriActivity() {
       } catch (_: Throwable) {
       }
     }
+  }
+
+  // App läuft bereits und die „Abspielen"-Notification wird getippt (SINGLE_TOP): den
+  // Marker setzen, das Frontend holt ihn beim Vordergrund-Wechsel ab.
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handlePlayIntent(intent)
+  }
+
+  // „play_uri"-Extra (aus der Fertig-Notification) als Pending-Play-Marker ablegen.
+  private fun handlePlayIntent(intent: android.content.Intent?) {
+    val uri = intent?.getStringExtra("play_uri") ?: return
+    if (uri.isNotEmpty()) AppPrefs.setPendingPlay(this, uri)
   }
 
   override fun onDestroy() {

@@ -1311,6 +1311,25 @@ async function playLocal(uri, card) {
   }
 }
 
+// „Abspielen" aus der Fertig-Notification: der Kern hat die content-URI gemerkt, wenn der
+// Nutzer sie angetippt hat. Beim Vordergrund-Wechsel (und beim Start) abholen + offline
+// abspielen. Einmalig (take_pending_play löscht den Marker).
+let pendingPlayBusy = false;
+async function checkPendingPlay() {
+  if (pendingPlayBusy) return;
+  pendingPlayBusy = true;
+  try {
+    const uri = (await invoke("take_pending_play")) || "";
+    if (uri) {
+      await invoke("play", { url: uri, referer: null, skips: null, episodeKey: uri });
+    }
+  } catch (_) {
+    /* kein offener Play oder Abspielen fehlgeschlagen — still */
+  } finally {
+    pendingPlayBusy = false;
+  }
+}
+
 const homeBtn = document.querySelector("nav button[data-home]");
 navBtns.forEach((b) =>
   b.addEventListener("click", () =>
@@ -1777,6 +1796,7 @@ document.addEventListener("visibilitychange", () => {
     loadHome(homeBtn);
   }
   maybeAutoNext();
+  checkPendingPlay(); // „Abspielen" aus der Fertig-Notification angetippt?
 });
 
 // ---- Pull-to-Refresh ---------------------------------------------------------
@@ -1855,3 +1875,5 @@ window.addEventListener("touchend", async () => {
 });
 
 loadCatalog("aniworld");
+// Kaltstart über die „Abspielen"-Notification? Dann direkt offline abspielen.
+checkPendingPlay();

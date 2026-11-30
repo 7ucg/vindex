@@ -62,4 +62,21 @@ object AppPrefs {
     fun setLastEnded(ctx: Context, key: String) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("last_ended", key).apply()
     }
+
+    // „Abspielen" aus der Fertig-Notification: MainActivity legt die content-URI der eben
+    // geladenen Datei hier ab, das Frontend holt sie beim Zurückkehren in den Vordergrund
+    // (einmalig konsumieren) und spielt offline ab.
+    @JvmStatic
+    fun setPendingPlay(ctx: Context, uri: String) {
+        if (uri.isEmpty()) return
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("pending_play", uri).apply()
+    }
+
+    @JvmStatic
+    fun takePendingPlay(ctx: Context): String {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val v = p.getString("pending_play", "") ?: ""
+        if (v.isNotEmpty()) p.edit().remove("pending_play").apply()
+        return v
+    }
 }

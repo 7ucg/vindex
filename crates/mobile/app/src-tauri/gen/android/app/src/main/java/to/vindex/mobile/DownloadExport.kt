@@ -78,11 +78,14 @@ object DownloadExport {
         return arr.toString()
     }
 
+    // Kopiert die fertige Datei ins öffentliche Movies/vindex und gibt die content-URI des
+    // Eintrags zurück ("" bei Fehler). Die URI dient dem Rust-Kern als Rückgabe UND der
+    // „Abspielen"-Aktion der Fertig-Notification.
     @JvmStatic
-    fun toMovies(context: Context, srcPath: String, displayName: String): Boolean {
+    fun toMovies(context: Context, srcPath: String, displayName: String): String {
         return try {
             val src = File(srcPath)
-            if (!src.exists() || src.length() == 0L) return false
+            if (!src.exists() || src.length() == 0L) return ""
             val resolver = context.contentResolver
             val collection = if (Build.VERSION.SDK_INT >= 29) {
                 MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -97,23 +100,23 @@ object DownloadExport {
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
             }
-            val uri = resolver.insert(collection, values) ?: return false
+            val uri = resolver.insert(collection, values) ?: return ""
             val ok = resolver.openOutputStream(uri)?.use { out ->
                 src.inputStream().use { it.copyTo(out) }
                 true
             } ?: false
             if (!ok) {
                 resolver.delete(uri, null, null)
-                return false
+                return ""
             }
             if (Build.VERSION.SDK_INT >= 29) {
                 values.clear()
                 values.put(MediaStore.Video.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
             }
-            true
+            uri.toString()
         } catch (_: Throwable) {
-            false
+            ""
         }
     }
 }
