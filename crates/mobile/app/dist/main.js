@@ -4,6 +4,21 @@
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const PORTALS = { aniworld: "aniworld.to", serienstream: "serienstream.to", filmo: "filmo.to" };
 
+// Inkognito: nichts mitschreiben (kein Weiterschauen, keine letzten Suchen, keine Resume-
+// Position). Rein lokal; beim Abspielen wird zusätzlich episodeKey=null gesendet, dann
+// legt auch der Player keine Position/kein „zuletzt zu Ende" an.
+function incognito() {
+  try {
+    return localStorage.getItem("vindex:incognito") === "1";
+  } catch {
+    return false;
+  }
+}
+// Episoden-Key fürs Abspielen — in Inkognito null (Player schreibt dann nichts).
+function playKey(k) {
+  return incognito() ? null : k;
+}
+
 // ---- Weiterschauen (Home) ----------------------------------------------------
 // Der Player kennt nur die Episoden-URL + Position (vindex_resume). Titel/Label/Poster-
 // Quelle merkt sich das Frontend lokal pro URL; die Home-Reihe mischt beides.
@@ -23,6 +38,7 @@ function writeCW(m) {
   }
 }
 function recordCW(e, seriesTitle, titleUrl, portalLabel) {
+  if (incognito()) return; // nichts mitschreiben
   const m = readCW();
   m[e.url] = {
     title: seriesTitle || "",
@@ -910,7 +926,7 @@ async function playEpisode(e, badge) {
       url: r.url,
       referer: r.referer,
       skips: skips && skips.length ? JSON.stringify(skips) : null,
-      episodeKey: e.url,
+      episodeKey: playKey(e.url),
     });
     curPlayKey = e.url;
     badge.textContent = "▶";
@@ -936,7 +952,7 @@ async function playResolved(r, e, badge, label) {
     url: r.url,
     referer: r.referer,
     skips: skips && skips.length ? JSON.stringify(skips) : null,
-    episodeKey: e.url,
+    episodeKey: playKey(e.url),
   });
   curPlayKey = e.url;
   badge.textContent = "▶";
@@ -1449,7 +1465,7 @@ async function loadLibrary(btn) {
 async function playLocal(uri, card) {
   card.style.opacity = "0.5";
   try {
-    await invoke("play", { url: uri, referer: null, skips: null, episodeKey: uri });
+    await invoke("play", { url: uri, referer: null, skips: null, episodeKey: playKey(uri) });
   } catch (e) {
     setStatus("Konnte nicht abspielen: " + e);
     setTimeout(() => setStatus(""), 2500);
@@ -1468,7 +1484,7 @@ async function checkPendingPlay() {
   try {
     const uri = (await invoke("take_pending_play")) || "";
     if (uri) {
-      await invoke("play", { url: uri, referer: null, skips: null, episodeKey: uri });
+      await invoke("play", { url: uri, referer: null, skips: null, episodeKey: playKey(uri) });
     }
   } catch (_) {
     /* kein offener Play oder Abspielen fehlgeschlagen — still */
@@ -1497,6 +1513,7 @@ function readSearches() {
   }
 }
 function pushSearch(q) {
+  if (incognito()) return; // keine Suchhistorie
   q = (q || "").trim();
   if (!q) return;
   let a = readSearches().filter((x) => x !== q);
@@ -1673,11 +1690,27 @@ parBtn.addEventListener("click", () => {
   pumpQueue(); // mehr Slots → wartende Downloads sofort nachziehen
 });
 
+// „Inkognito": nichts mitschreiben (Weiterschauen/Verlauf, letzte Suchen, Resume-Position).
+const incogBtn = document.getElementById("incognito");
+function refreshIncognito() {
+  incogBtn.textContent = "Inkognito: " + (incognito() ? "an" : "aus");
+  incogBtn.classList.toggle("active", incognito());
+}
+incogBtn.addEventListener("click", () => {
+  try {
+    localStorage.setItem("vindex:incognito", incognito() ? "0" : "1");
+  } catch {
+    /* egal */
+  }
+  refreshIncognito();
+});
+
 // Netzwerk-/Datenschutz-Status (aus dem Kern, nicht hardkodiert).
 async function refreshNet() {
   refreshWifiOnly();
   refreshBatterySave();
   refreshPar();
+  refreshIncognito();
   const dns = document.getElementById("netdns");
   const imp = document.getElementById("netimp");
   const st3 = document.getElementById("netstage3");
