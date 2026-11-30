@@ -71,6 +71,11 @@
       }
       .card:active { filter: brightness(0.85); }
       .card.has-cover { border-color: transparent; }
+      /* Entfernen-Knopf auf Home-Karten (Weiterschauen/Merkliste/Verlauf). */
+      .card .rm { position: absolute; top: 6px; right: 6px; z-index: 2; width: 26px; height: 26px;
+        padding: 0; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff;
+        font-size: 13px; line-height: 26px; }
+      .card .rm:active { background: rgba(0,0,0,.8); }
       .card.has-cover::after {
         content: ""; position: absolute; inset: 0;
         background: linear-gradient(transparent 45%, rgba(0,0,0,.82));

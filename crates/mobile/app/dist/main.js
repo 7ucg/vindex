@@ -731,6 +731,52 @@ dstarEl.addEventListener("click", () => {
   dstarEl.textContent = on ? "★" : "☆";
 });
 
+// Einen Home-Eintrag entfernen: cont = Resume-Position + cw-Eintrag, wl = Merkliste,
+// hist = alle cw-Einträge dieser Serie.
+async function removeHomeEntry(kind, key) {
+  if (kind === "cont") {
+    try {
+      await invoke("resume_clear", { url: key });
+    } catch (_) {
+      /* egal */
+    }
+    const cw = readCW();
+    if (cw[key]) {
+      delete cw[key];
+      writeCW(cw);
+    }
+  } else if (kind === "wl") {
+    const wl = readWL();
+    if (wl[key]) {
+      delete wl[key];
+      writeWL(wl);
+    }
+  } else if (kind === "hist") {
+    const cw = readCW();
+    let changed = false;
+    for (const [ep, meta] of Object.entries(cw)) {
+      const tUrl = (meta && meta.titleUrl) || deriveTitleUrl(ep);
+      if (tUrl === key) {
+        delete cw[ep];
+        changed = true;
+      }
+    }
+    if (changed) writeCW(cw);
+  }
+}
+function rmBtn(kind, key) {
+  const b = document.createElement("button");
+  b.className = "rm";
+  b.textContent = "✕";
+  b.setAttribute("aria-label", "Entfernen");
+  b.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    await removeHomeEntry(kind, key);
+    loadHome(homeBtn);
+  });
+  return b;
+}
+
 // Home „Weiterschauen": offene Folgen (resume_list) mit lokalen Metadaten, zuletzt
 // gespielte zuerst. Tap setzt die Wiedergabe an der gemerkten Position fort.
 async function loadHome(btn) {
@@ -784,7 +830,7 @@ async function loadHome(btn) {
       s.className = "s";
       const lbl = meta && meta.label ? meta.label + " · " : "";
       s.textContent = `${lbl}ab ${fmtTime(it.pos)}`;
-      card.append(t, s);
+      card.append(t, s, rmBtn("cont", it.url));
       card.addEventListener("click", () => {
         const e = { url: it.url, season: (meta && meta.season) || 0, episode: (meta && meta.episode) || 0 };
         playEpisode(e, s);
@@ -808,7 +854,7 @@ async function loadHome(btn) {
       const s = document.createElement("div");
       s.className = "s";
       s.textContent = it.portal || "gemerkt";
-      card.append(t, s);
+      card.append(t, s, rmBtn("wl", it.titleUrl));
       card.addEventListener("click", () => openDetail(it.titleUrl, it.title || prettySlug(it.titleUrl || "")));
       frag.append(card);
     }
@@ -847,7 +893,7 @@ async function loadHome(btn) {
       const s = document.createElement("div");
       s.className = "s";
       s.textContent = it.portal || "gesehen";
-      card.append(t, s);
+      card.append(t, s, rmBtn("hist", it.titleUrl));
       card.addEventListener("click", () => openDetail(it.titleUrl, it.title));
       frag.append(card);
     }

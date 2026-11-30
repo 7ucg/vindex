@@ -37,6 +37,14 @@ object AppPrefs {
         return v
     }
 
+    // Entfernt einen einzelnen Resume-Eintrag (z. B. wenn der Nutzer ihn aus dem
+    // Weiterschauen löscht). Leerer Key = No-op.
+    @JvmStatic
+    fun clearResume(ctx: Context, key: String) {
+        if (key.isEmpty()) return
+        ctx.getSharedPreferences("vindex_resume", Context.MODE_PRIVATE).edit().remove(key).apply()
+    }
+
     // Von PlayerActivity gesetzt, wenn eine Folge durchgelaufen ist.
     @JvmStatic
     fun setLastEnded(ctx: Context, key: String) {

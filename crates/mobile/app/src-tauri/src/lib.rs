@@ -970,6 +970,26 @@ fn resume_list() -> Result<String, String> {
     }
 }
 
+/// Entfernt einen einzelnen Resume-Eintrag (Nutzer löscht ihn aus dem Weiterschauen).
+#[tauri::command]
+fn resume_clear(url: String) -> Result<(), String> {
+    if url.is_empty() || url.len() > 2048 || url.chars().any(|c| c.is_control()) {
+        return Err("ungültiger Key".into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = call_app_static(
+            "to.vindex.mobile.AppPrefs",
+            true,
+            "clearResume",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[&url],
+            AppRet::Void,
+        );
+    }
+    Ok(())
+}
+
 /// Startet die Wiedergabe der aufgelösten Stream-URL im Media3-Player (`PlayerActivity`).
 /// `referer` wird, falls gesetzt, als Header mitgegeben. Launcht eine eigene Activity
 /// über `Player.launch` (JNI). Auf Nicht-Android ein No-Op-Fehler.
@@ -1549,6 +1569,7 @@ pub fn run() {
             saf_clear,
             playback_ended,
             resume_list,
+            resume_clear,
             net_status,
             is_metered,
             battery_low,
