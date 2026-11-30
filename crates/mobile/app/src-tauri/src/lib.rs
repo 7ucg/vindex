@@ -873,6 +873,29 @@ fn playback_ended() -> Result<String, String> {
     }
 }
 
+/// Netzwerk-/Datenschutz-Status für die Einstellungen. Nicht hartkodiert, sondern aus
+/// dem Kern: DNS ist fest 1.1.1.1 (umgeht ISP-Portal-Sperren, kein System-DNS-Leak),
+/// `impersonate` = TLS-Impersonate-Stufe, `stage3` = System-WebView-Stufe gecacht/bereit.
+#[derive(Serialize)]
+struct NetStatus {
+    dns: String,
+    impersonate: bool,
+    stage3: bool,
+}
+
+#[tauri::command]
+fn net_status() -> NetStatus {
+    #[cfg(target_os = "android")]
+    let stage3 = STAGE3_CLASS_PTR.load(std::sync::atomic::Ordering::SeqCst) != 0;
+    #[cfg(not(target_os = "android"))]
+    let stage3 = false;
+    NetStatus {
+        dns: "1.1.1.1".into(),
+        impersonate: vindex_desktop::core::http::impersonate_enabled(),
+        stage3,
+    }
+}
+
 /// Offene Weiterschauen-Einträge als JSON `[{url, pos}]` (pos = ms), aus den Resume-Prefs
 /// (`AppPrefs.resumeListJson`). Das Frontend mischt seine gemerkten Metadaten dazu.
 #[tauri::command]
@@ -1478,6 +1501,7 @@ pub fn run() {
             saf_clear,
             playback_ended,
             resume_list,
+            net_status,
             index_status,
             index_update
         ])

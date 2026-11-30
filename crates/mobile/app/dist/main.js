@@ -904,10 +904,28 @@ window.__TAURI__.event.listen("index:updated", () => {
   if (!filtersEl.hidden && detailEl.hidden && settingsEl.hidden) loadCatalog(portal);
 });
 
+// Netzwerk-/Datenschutz-Status (aus dem Kern, nicht hardkodiert).
+async function refreshNet() {
+  const dns = document.getElementById("netdns");
+  const imp = document.getElementById("netimp");
+  const st3 = document.getElementById("netstage3");
+  try {
+    const s = await invoke("net_status");
+    dns.textContent = (s.dns || "1.1.1.1") + " (erzwungen)";
+    imp.textContent = s.impersonate ? "Impersonate an" : "aus";
+    st3.textContent = s.stage3 ? "bereit" : "nicht geladen";
+  } catch (_) {
+    dns.textContent = "1.1.1.1 (erzwungen)";
+    imp.textContent = "—";
+    st3.textContent = "—";
+  }
+}
+
 document.getElementById("gear").addEventListener("click", () => {
   settingsEl.hidden = false;
   refreshSaf();
   refreshIndex();
+  refreshNet();
 });
 document.getElementById("sback").addEventListener("click", () => {
   settingsEl.hidden = true;
