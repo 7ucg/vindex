@@ -1111,6 +1111,41 @@ document.getElementById("diagcopy").addEventListener("click", async () => {
   }, 2500);
 });
 
+// Sicherung: nur die lokalen UI-Zustände (keine Episoden-Positionen — die sind
+// gerätelokal). Import akzeptiert ausschließlich diese Schlüssel, Werte bleiben Strings.
+const BK_KEYS = ["vindex:cw", "vindex:wl", "vindex:theme", "vindex:lastportal"];
+document.getElementById("bkexport").addEventListener("click", () => {
+  const o = {};
+  for (const k of BK_KEYS) {
+    const v = localStorage.getItem(k);
+    if (v != null) o[k] = v;
+  }
+  document.getElementById("backupbox").value = JSON.stringify(o);
+});
+document.getElementById("bkimport").addEventListener("click", () => {
+  const btn = document.getElementById("bkimport");
+  const box = document.getElementById("backupbox");
+  try {
+    const o = JSON.parse(box.value.trim());
+    if (!o || typeof o !== "object") throw new Error("kein Objekt");
+    let n = 0;
+    for (const k of BK_KEYS) {
+      if (typeof o[k] === "string") {
+        localStorage.setItem(k, o[k]);
+        n++;
+      }
+    }
+    applyTheme();
+    refreshTheme();
+    btn.textContent = `Importiert (${n}) ✓`;
+  } catch (_) {
+    btn.textContent = "Ungültiges JSON";
+  }
+  setTimeout(() => {
+    btn.textContent = "Importieren";
+  }, 2500);
+});
+
 document.getElementById("gear").addEventListener("click", () => {
   settingsEl.hidden = false;
   refreshSaf();

@@ -164,6 +164,7 @@
         border: 1px solid var(--line); color: var(--muted); font-size: 11.5px; line-height: 1.5;
         white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto;
         user-select: text; -webkit-user-select: text; font-family: ui-monospace, monospace; }
+      textarea.bkbox { width: 100%; min-height: 60px; resize: vertical; }
     </style>
   </head>
   <body>
@@ -282,6 +283,15 @@
           <pre class="diag" id="diag">…</pre>
           <div class="sbtns">
             <button id="diagcopy">Kopieren</button>
+          </div>
+        </div>
+        <div class="srow">
+          <h3>Sicherung</h3>
+          <p>Merkliste, Weiterschauen-Liste und Darstellung sichern oder übertragen (JSON, lokal).</p>
+          <textarea class="diag bkbox" id="backupbox" placeholder="JSON zum Importieren hier einfügen …"></textarea>
+          <div class="sbtns">
+            <button id="bkexport">Exportieren</button>
+            <button id="bkimport">Importieren</button>
           </div>
         </div>
       </div>
