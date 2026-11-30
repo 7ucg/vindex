@@ -105,6 +105,19 @@ async fn discover(
         .collect())
 }
 
+/// Gesamtzahl der Folgen eines Titels (über alle Staffeln/Filme, aus dem Index). Für die
+/// „neue Folgen"-Erkennung der Merkliste: das Frontend vergleicht mit einem gemerkten Stand.
+#[tauri::command]
+async fn episode_count(url: String, backend: tauri::State<'_, Backend>) -> Result<u32, String> {
+    let seasons = backend.seasons(&url).await.map_err(|e| e.to_string())?;
+    let mut total = 0u32;
+    for s in seasons {
+        let eps = backend.episodes(&url, s).await.map_err(|e| e.to_string())?;
+        total += eps.len() as u32;
+    }
+    Ok(total)
+}
+
 /// Staffeln eines Titels (inkl. „0" für Filme, wie der Kern sie liefert).
 #[tauri::command]
 async fn seasons(url: String, backend: tauri::State<'_, Backend>) -> Result<Vec<u32>, String> {
@@ -1599,6 +1612,7 @@ pub fn run() {
             search,
             discover,
             available_languages,
+            episode_count,
             seasons,
             episodes,
             title_meta,

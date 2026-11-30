@@ -926,6 +926,47 @@ function rmBtn(kind, key) {
   return b;
 }
 
+// „Neue Folgen" der Merkliste: Folgenzahl je Titel (index-basiert) mit dem gemerkten
+// Stand vergleichen; bei mehr Folgen ein „neu"-Badge setzen und den Stand aktualisieren.
+async function checkNewEpisodes() {
+  let epc = {};
+  try {
+    epc = JSON.parse(localStorage.getItem("vindex:epc") || "{}");
+  } catch {
+    epc = {};
+  }
+  let changed = false;
+  for (const card of [...gridEl.querySelectorAll(".card[data-tu]")]) {
+    const url = card.dataset.tu;
+    if (!url) continue;
+    let count = 0;
+    try {
+      count = await invoke("episode_count", { url });
+    } catch {
+      continue;
+    }
+    if (!count) continue;
+    const prev = epc[url];
+    if (typeof prev === "number" && count > prev && !card.querySelector(".new")) {
+      const n = document.createElement("div");
+      n.className = "new";
+      n.textContent = "neu";
+      card.append(n);
+    }
+    if (epc[url] !== count) {
+      epc[url] = count;
+      changed = true;
+    }
+  }
+  if (changed) {
+    try {
+      localStorage.setItem("vindex:epc", JSON.stringify(epc));
+    } catch {
+      /* egal */
+    }
+  }
+}
+
 // Home „Weiterschauen": offene Folgen (resume_list) mit lokalen Metadaten, zuletzt
 // gespielte zuerst. Tap setzt die Wiedergabe an der gemerkten Position fort.
 async function loadHome(btn) {
@@ -1004,6 +1045,7 @@ async function loadHome(btn) {
       const s = document.createElement("div");
       s.className = "s";
       s.textContent = it.portal || "gemerkt";
+      card.dataset.tu = it.titleUrl || "";
       card.append(t, s, rmBtn("wl", it.titleUrl));
       card.addEventListener("click", () => openDetail(it.titleUrl, it.title || prettySlug(it.titleUrl || "")));
       frag.append(card);
@@ -1077,6 +1119,8 @@ async function loadHome(btn) {
   } else {
     setStatus("Lade …");
   }
+  // Merkliste auf neue Folgen prüfen (index-basiert, nebenläufig).
+  if (wl.length) checkNewEpisodes();
   // Entdecken: neueste Titel des zuletzt gebrowsten Portals (index-basiert, schnell).
   let lp = "aniworld";
   try {
