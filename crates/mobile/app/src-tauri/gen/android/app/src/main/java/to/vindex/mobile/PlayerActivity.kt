@@ -4,11 +4,15 @@ package to.vindex.mobile
 // (HLS oder MP4). Optionaler Referer-Header + AniSkip-Intervalle (Intro/Outro) kommen
 // als Intent-Extra. Die Stream-CDNs lösen per System-DNS auf, daher kein Proxy noetig.
 
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -35,6 +39,11 @@ class PlayerActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
     private var episodeKey: String? = null
     private val ui = Handler(Looper.getMainLooper())
+
+    // Für PiP: Bedienelemente in der Mini-Ansicht ausblenden.
+    private var playerViewRef: PlayerView? = null
+    private var skipBtnRef: Button? = null
+    private var sleepBtnRef: Button? = null
 
     // AniSkip-Intervalle in Millisekunden (start, end, "Intro"/"Outro").
     private data class Skip(val startMs: Long, val endMs: Long, val label: String)
@@ -104,6 +113,9 @@ class PlayerActivity : ComponentActivity() {
         sleepBtn.setOnClickListener { cycleSleep(sleepBtn) }
 
         setContentView(root)
+        playerViewRef = playerView
+        skipBtnRef = skipBtn
+        sleepBtnRef = sleepBtn
 
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Android) ExoPlayer")
@@ -236,10 +248,57 @@ class PlayerActivity : ComponentActivity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    // Verlässt der Nutzer die App während der Wiedergabe (Home/Recents): Bild-in-Bild.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        enterPip()
+    }
+
+    private fun enterPip() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val p = player ?: return
+        if (!p.isPlaying) return
+        val vs = p.videoSize
+        // PiP erlaubt nur Seitenverhältnisse ~[0.42, 2.39]; sonst auf 16:9 klemmen.
+        val ratio =
+            if (vs.width > 0 && vs.height > 0 &&
+                (vs.width.toFloat() / vs.height.toFloat()) in 0.42f..2.39f
+            ) {
+                Rational(vs.width, vs.height)
+            } else {
+                Rational(16, 9)
+            }
+        try {
+            enterPictureInPictureMode(
+                PictureInPictureParams.Builder().setAspectRatio(ratio).build(),
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // In der Mini-Ansicht nur das Video — keine Bedienelemente/Buttons.
+        playerViewRef?.setUseController(!isInPictureInPictureMode)
+        if (isInPictureInPictureMode) {
+            playerViewRef?.hideController()
+            skipBtnRef?.visibility = Button.GONE
+            sleepBtnRef?.visibility = Button.GONE
+        } else {
+            sleepBtnRef?.visibility = Button.VISIBLE
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         saveResume()
-        player?.playWhenReady = false
+        // In PiP weiterlaufen lassen; nur außerhalb pausieren.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !isInPictureInPictureMode) {
+            player?.playWhenReady = false
+        }
     }
 
     override fun onDestroy() {
