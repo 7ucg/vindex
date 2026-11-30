@@ -132,6 +132,15 @@ async function loadEpisodes(season, btn) {
       depsEl.textContent = "Keine Folgen.";
       return;
     }
+    // Steuerleiste: ganze Staffel / alle Filme laden.
+    const bar = document.createElement("div");
+    bar.className = "epbar";
+    const allBtn = document.createElement("button");
+    allBtn.className = "seasondl";
+    allBtn.textContent = season === 0 ? "⬇ Alle Filme" : "⬇ Ganze Staffel";
+    allBtn.addEventListener("click", downloadSeason);
+    bar.append(allBtn);
+    depsEl.append(bar);
     for (const e of eps) {
       const row = document.createElement("div");
       row.className = "ep";
@@ -146,12 +155,12 @@ async function loadEpisodes(season, btn) {
       dl.textContent = "⬇";
       dl.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        downloadEpisode(e, dl);
+        enqueueDownload(e, dl);
       });
       row.append(n, et, dl);
       row.addEventListener("click", () => playEpisode(e, n));
       depsEl.append(row);
-      curRows.push({ e, badge: n });
+      curRows.push({ e, badge: n, dl });
     }
   } catch (err) {
     depsEl.textContent = "Fehler: " + err;
@@ -172,35 +181,56 @@ window.__TAURI__.event.listen("download:progress", (e) => {
   }
 });
 
-// Download einer Folge (ganzer Kern-Pfad, Foreground-Service). Fortschritt am Button.
-let downloading = false;
-async function downloadEpisode(e, btn) {
-  if (downloading) return;
-  downloading = true;
-  dlButton = btn;
+// Downloads laufen sequenziell über eine Queue — ein Foreground-Service-Lauf nach dem
+// anderen, damit Einzel-Download und "ganze Staffel" denselben Pfad nutzen und sich die
+// Fortschrittsanzeige (ein globaler Event-Listener) nicht überlagert.
+const dlQueue = [];
+let dlActive = false;
+
+function enqueueDownload(e, btn) {
+  // Bereits erledigt oder in der Queue? Nicht doppelt.
+  if (btn.textContent === "✓" || dlQueue.some((t) => t.e.url === e.url)) return;
+  dlQueue.push({ e, btn });
   btn.classList.add("on");
-  btn.textContent = "…";
-  try {
-    await invoke("download", {
-      url: e.url,
-      title: dtitleEl.textContent || "video",
-      season: e.season,
-      episode: e.episode,
-      isFilm: e.season === 0,
-      lang: null,
-    });
-    btn.textContent = "✓";
-  } catch (err) {
-    btn.textContent = "✕";
-    ddescEl.textContent = "Download fehlgeschlagen: " + err;
-  } finally {
-    btn.classList.remove("on");
-    dlButton = null;
-    downloading = false;
-    setTimeout(() => {
-      if (btn.textContent === "✓" || btn.textContent === "✕") btn.textContent = "⬇";
-    }, 4000);
+  btn.textContent = "⋯"; // wartet in der Queue
+  runQueue();
+}
+
+async function runQueue() {
+  if (dlActive) return;
+  dlActive = true;
+  while (dlQueue.length) {
+    const { e, btn } = dlQueue.shift();
+    dlButton = btn;
+    btn.classList.add("on");
+    btn.textContent = "…";
+    try {
+      await invoke("download", {
+        url: e.url,
+        title: dtitleEl.textContent || "video",
+        season: e.season,
+        episode: e.episode,
+        isFilm: e.season === 0,
+        lang: null,
+      });
+      btn.textContent = "✓";
+    } catch (err) {
+      btn.textContent = "✕";
+      ddescEl.textContent = "Download fehlgeschlagen: " + err;
+    } finally {
+      btn.classList.remove("on");
+      dlButton = null;
+      setTimeout(() => {
+        if (btn.textContent === "✕") btn.textContent = "⬇";
+      }, 4000);
+    }
   }
+  dlActive = false;
+}
+
+// Alle Folgen der aktuellen Staffel in die Queue legen (laufen nacheinander).
+function downloadSeason() {
+  for (const r of curRows) enqueueDownload(r.e, r.dl);
 }
 
 // Tap auf eine Folge: Stream auflösen (Hoster-Resolver, inkl. Stufe 3) und im
