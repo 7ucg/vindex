@@ -1340,7 +1340,17 @@ qEl.addEventListener("focus", () => {
   if (!qEl.value.trim()) showRecents();
 });
 qEl.addEventListener("input", () => {
-  if (qEl.value.trim()) recentsEl.hidden = true;
+  const q = qEl.value.trim();
+  if (q) recentsEl.hidden = true;
+  // Tipp-sofort-Filter des geladenen Portal-Katalogs (nur auf den Portal-Tabs, nicht
+  // Home/Bibliothek/Suche). Enter löst weiterhin die portalübergreifende Suche aus.
+  if (filtersEl.hidden) return;
+  const ql = q.toLowerCase();
+  const sorted = clientSorted(baseHits);
+  const filtered = ql
+    ? sorted.filter((h) => cleanTitle(h.title).toLowerCase().includes(ql))
+    : sorted;
+  render(filtered, PORTALS[portal]);
 });
 qEl.addEventListener("blur", () => {
   setTimeout(() => {
