@@ -423,20 +423,19 @@ enum AppOut {
     Bool(bool),
 }
 
-/// Ruft eine statische Methode `method` (Signatur `sig`) auf der App-Klasse
-/// `to.vindex.mobile.<class>` auf. Lädt die Klasse über den App-ClassLoader (frischer
-/// tokio-Thread kennt sonst nur den System-Loader → NoClassDefFound). Mit `ctx=true`
-/// wird der Android-`Context` als erstes Argument übergeben, danach `str_args` als
-/// `String`-Argumente. `want` wählt den Rückgabetyp; jeder Fehler ⇒ Default.
+/// Wie [`call_app_static`], gibt aber `None` zurück, wenn der JNI-Aufruf selbst
+/// fehlschlägt (Klasse/Methode/Attach). So lässt sich „Methode lieferte leeren String"
+/// von „konnte nicht ausgeführt werden" unterscheiden (nötig für fail-closed-Entscheidungen
+/// wie den SAF-vs-öffentlich-Export).
 #[cfg(target_os = "android")]
-fn call_app_static(
+fn call_app_static_opt(
     class: &str,
     ctx: bool,
     method: &str,
     sig: &str,
     str_args: &[&str],
     want: AppRet,
-) -> AppOut {
+) -> Option<AppOut> {
     use jni::objects::{JClass, JObject, JString, JValue};
     use jni::signature::RuntimeMethodSignature;
     use jni::strings::JNIString;
@@ -490,26 +489,52 @@ fn call_app_static(
             AppRet::Void => AppOut::Bool(true),
         })
     });
-    res.unwrap_or(match want {
+    res.ok()
+}
+
+/// Ruft eine statische Methode auf der App-Klasse `to.vindex.mobile.<class>` auf. Lädt die
+/// Klasse über den App-ClassLoader (frischer tokio-Thread kennt sonst nur den System-Loader
+/// → NoClassDefFound). Mit `ctx=true` kommt der Android-`Context` als erstes Argument, dann
+/// `str_args` als `String`. `want` wählt den Rückgabetyp; jeder Fehler ⇒ Default ("" / false).
+#[cfg(target_os = "android")]
+fn call_app_static(
+    class: &str,
+    ctx: bool,
+    method: &str,
+    sig: &str,
+    str_args: &[&str],
+    want: AppRet,
+) -> AppOut {
+    call_app_static_opt(class, ctx, method, sig, str_args, want).unwrap_or(match want {
         AppRet::Str => AppOut::Str(String::new()),
         AppRet::Bool | AppRet::Void => AppOut::Bool(false),
     })
 }
 
-/// Ist ein eigener SAF-Zielordner gesetzt? (dann export/list über den Baum statt MediaStore).
+/// Zustand des SAF-Zielordners: `Some(true)` = eigener Ordner gesetzt, `Some(false)` =
+/// keiner (öffentlich), `None` = konnte nicht ermittelt werden (JNI-Fehler). Für den
+/// Export zählt der Unterschied: bei `None` NICHT öffentlich exportieren (Privacy
+/// fail-closed), sondern die Datei app-privat lassen.
+#[cfg(target_os = "android")]
+fn saf_tree_state() -> Option<bool> {
+    match call_app_static_opt(
+        "to.vindex.mobile.SafStore",
+        true,
+        "treeUriString",
+        "(Landroid/content/Context;)Ljava/lang/String;",
+        &[],
+        AppRet::Str,
+    ) {
+        Some(AppOut::Str(s)) => Some(!s.is_empty()),
+        Some(_) => Some(false),
+        None => None,
+    }
+}
+
+/// Ist ein eigener SAF-Zielordner gesetzt? (fürs Listing; bei Unklarheit = false/öffentlich).
 #[cfg(target_os = "android")]
 fn saf_tree_set() -> bool {
-    matches!(
-        call_app_static(
-            "to.vindex.mobile.SafStore",
-            true,
-            "treeUriString",
-            "(Landroid/content/Context;)Ljava/lang/String;",
-            &[],
-            AppRet::Str,
-        ),
-        AppOut::Str(ref s) if !s.is_empty()
-    )
+    saf_tree_state().unwrap_or(false)
 }
 
 /// Lädt eine Episode/einen Film herunter (derselbe Kern-Pfad wie Desktop:
@@ -644,28 +669,37 @@ async fn download(
     {
         let name = format!("{marker}.mkv");
         let src = path.to_string_lossy().into_owned();
-        if saf_tree_set() {
-            let exported = matches!(
-                call_app_static(
-                    "to.vindex.mobile.SafStore",
-                    true,
-                    "export",
-                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                    &[&src, &name, "video/x-matroska"],
-                    AppRet::Str,
-                ),
-                AppOut::Str(ref u) if !u.is_empty()
-            );
-            if exported {
-                let _ = std::fs::remove_file(&path);
-                return Ok(format!("Ordner/{name}"));
+        match saf_tree_state() {
+            // Eigener Ordner gesetzt → dorthin (privat, nutzergewählt).
+            Some(true) => {
+                let exported = matches!(
+                    call_app_static(
+                        "to.vindex.mobile.SafStore",
+                        true,
+                        "export",
+                        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                        &[&src, &name, "video/x-matroska"],
+                        AppRet::Str,
+                    ),
+                    AppOut::Str(ref u) if !u.is_empty()
+                );
+                if exported {
+                    let _ = std::fs::remove_file(&path);
+                    return Ok(format!("Ordner/{name}"));
+                }
+                // SAF gesetzt, Export scheiterte → app-private Datei behalten.
+                return Ok(src);
             }
-            // SAF gesetzt, Export scheiterte → app-private Datei behalten.
-            return Ok(src);
-        }
-        if export_to_movies(&src, &name) {
-            let _ = std::fs::remove_file(&path);
-            return Ok(format!("Movies/vindex/{name}"));
+            // Zustand unklar (JNI-Fehler) → NICHT öffentlich exportieren (Privacy
+            // fail-closed), Datei app-privat lassen.
+            None => return Ok(src),
+            // Definitiv kein eigener Ordner → öffentlich sichtbar (Movies/vindex).
+            Some(false) => {
+                if export_to_movies(&src, &name) {
+                    let _ = std::fs::remove_file(&path);
+                    return Ok(format!("Movies/vindex/{name}"));
+                }
+            }
         }
     }
     Ok(path.to_string_lossy().into_owned())

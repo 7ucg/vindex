@@ -18,6 +18,7 @@ import org.json.JSONObject
 object SafStore {
     private const val PREFS = "vindex_settings"
     private const val KEY = "saf_tree_uri"
+    private const val CREATED = "saf_created"
     private const val RW =
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
@@ -48,7 +49,7 @@ object SafStore {
             } catch (_: Throwable) {
             }
         }
-        prefs(ctx).edit().remove(KEY).apply()
+        prefs(ctx).edit().remove(KEY).remove(CREATED).apply()
     }
 
     // Lesbarer Ordnername für den Settings-Screen ("" = kein Baum gesetzt).
@@ -66,8 +67,10 @@ object SafStore {
     }
 
     // Eine fertige app-private Datei in den Baum kopieren. Gibt die content://-URI des
-    // Kind-Dokuments zurück ("" bei Fehler/keinem Baum). Idempotent: gleichnamige Datei
-    // wird vorher entfernt.
+    // Kind-Dokuments zurück ("" bei Fehler/keinem Baum). Überschreibt NUR Dateien, die die
+    // App selbst erzeugt hat (Namen in Prefs getrackt) — ein erneuter Download derselben
+    // Folge ersetzt die alte, eine fremde gleichnamige Datei im Nutzerordner bleibt
+    // unangetastet (SAF vergibt dann automatisch "Name (1)").
     @JvmStatic
     fun export(ctx: Context, srcPath: String, displayName: String, mime: String): String {
         val s = treeUriString(ctx)
@@ -77,7 +80,12 @@ object SafStore {
             if (!src.exists() || src.length() == 0L) return ""
             val tree = DocumentFile.fromTreeUri(ctx, Uri.parse(s)) ?: return ""
             if (!tree.canWrite()) return ""
-            tree.findFile(displayName)?.delete()
+            val prefs = prefs(ctx)
+            val created = prefs.getStringSet(CREATED, emptySet())?.toMutableSet() ?: mutableSetOf()
+            val existing = tree.findFile(displayName)
+            if (existing != null && created.contains(displayName)) {
+                existing.delete() // nur eigene Datei ersetzen
+            }
             val child = tree.createFile(mime, displayName) ?: return ""
             val ok =
                 ctx.contentResolver.openOutputStream(child.uri)?.use { out ->
@@ -88,6 +96,8 @@ object SafStore {
                 child.delete()
                 return ""
             }
+            created.add(child.name ?: displayName)
+            prefs.edit().putStringSet(CREATED, created).apply()
             child.uri.toString()
         } catch (_: Throwable) {
             ""
@@ -121,8 +131,10 @@ object SafStore {
 
     // SICHERHEIT: Gehört diese content://-URI zu einem Dokument UNTER dem persistierten
     // Baum? Guard für play() — nur so dürfen SAF-URIs aus dem (potenziell kompromittierten)
-    // WebView abgespielt werden. Prüft Authority == Baum-Authority und dass die Dokument-ID
-    // mit der Baum-ID beginnt; `..`-Segmente werden hart abgelehnt.
+    // WebView abgespielt werden. Strukturell streng: muss eine echte Tree-Document-URI der
+    // Form .../tree/<id>/document/<docId> sein, die Authority UND die Tree-ID müssen mit dem
+    // persistierten Baum übereinstimmen (nicht nur die Doc-ID), `..`-Segmente werden hart
+    // abgelehnt, und die Doc-ID muss unter der Baum-ID liegen.
     @JvmStatic
     fun isUnderTree(ctx: Context, uriStr: String): Boolean {
         val s = treeUriString(ctx)
@@ -131,7 +143,12 @@ object SafStore {
             val tree = Uri.parse(s)
             val uri = Uri.parse(uriStr)
             if (uri.authority == null || uri.authority != tree.authority) return false
+            // Nur echte Tree-Document-URIs: /tree/<id>/document/<docId>.
+            val segs = uri.pathSegments
+            if (segs.size < 4 || segs[0] != "tree" || segs[2] != "document") return false
             val treeId = DocumentsContract.getTreeDocumentId(tree)
+            // Die Tree-ID der URI selbst muss unserem Baum entsprechen.
+            if (DocumentsContract.getTreeDocumentId(uri) != treeId) return false
             val docId = DocumentsContract.getDocumentId(uri)
             if (docId.contains("../") || docId.contains("/..") || docId.endsWith("/..")) return false
             docId == treeId || docId.startsWith("$treeId/")
