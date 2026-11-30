@@ -67,6 +67,44 @@ async fn search(keyword: String, backend: tauri::State<'_, Backend>) -> Result<V
         .collect())
 }
 
+/// Gefilterte/sortierte Titelliste eines Portals (Genre, Jahr, Sprache, Serienstatus,
+/// Sortierung) — dieselbe `discover`-Facade wie Desktop: lokaler Index zuerst, Live-
+/// Fallback. Leere Strings bzw. `0` = kein Filter. Validierung (Genre-Slug, Sprache,
+/// Status, Jahr) macht die Facade.
+#[tauri::command]
+async fn discover(
+    portal: String,
+    genre: Option<String>,
+    year: Option<u32>,
+    language: Option<String>,
+    status: Option<String>,
+    sort: Option<String>,
+    backend: tauri::State<'_, Backend>,
+) -> Result<Vec<Hit>, String> {
+    if !valid_portal(&portal) {
+        return Err("unbekanntes Portal".into());
+    }
+    let ne = |s: &String| !s.is_empty();
+    let (hits, _from_index) = backend
+        .discover(
+            &portal,
+            genre.as_ref().filter(|s| ne(s)).map(|s| s.as_str()),
+            year.filter(|y| *y != 0),
+            language.as_ref().filter(|s| ne(s)).map(|s| s.as_str()),
+            status.as_ref().filter(|s| ne(s)).map(|s| s.as_str()),
+            sort.as_ref().filter(|s| ne(s)).map(|s| s.as_str()),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(hits
+        .into_iter()
+        .map(|h| Hit {
+            title: h.title,
+            url: h.url,
+        })
+        .collect())
+}
+
 /// Staffeln eines Titels (inkl. „0" für Filme, wie der Kern sie liefert).
 #[tauri::command]
 async fn seasons(url: String, backend: tauri::State<'_, Backend>) -> Result<Vec<u32>, String> {
@@ -1224,6 +1262,122 @@ pub extern "system" fn Java_to_vindex_mobile_Stage3WebView_nativeStage3Result<'c
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }
 
+/// Rollierende Index-Daten-Release (täglicher CI-Crawl) — dieselbe wie beim Desktop.
+const INDEX_RELEASE_BASE: &str = "https://github.com/7ucg/vindex/releases/download/index";
+
+/// Status des lokalen Index: Titelzahlen je Portal, `ready` = mindestens eins befüllt.
+#[derive(Serialize)]
+struct IndexStatus {
+    ready: bool,
+    aniworld: i64,
+    serienstream: i64,
+    filmo: i64,
+}
+
+/// Titelzahlen des lokalen Index (fürs Settings-Panel + „Index laden?"-Entscheidung).
+#[tauri::command]
+fn index_status() -> IndexStatus {
+    let a = vindex_desktop::index_portal_titles("aniworld").unwrap_or(0);
+    let s = vindex_desktop::index_portal_titles("serienstream").unwrap_or(0);
+    let f = vindex_desktop::index_portal_titles("filmo").unwrap_or(0);
+    IndexStatus {
+        ready: a + s + f > 0,
+        aniworld: a,
+        serienstream: s,
+        filmo: f,
+    }
+}
+
+/// Lädt die neuesten Portal-Snapshots aus der rollierenden `index`-Release und ersetzt den
+/// lokalen Index (verifiziert + atomar über `ensure_index_unpacked`). `Ok(true)` = aktualisiert,
+/// `Ok(false)` = lokaler Stand schon aktuell. Gestreamt über `resp.chunk()` — nie den ganzen
+/// 72-MB-Snapshot in den RAM. Spiegelt die Desktop-Logik (updated.txt-Stempel spart Downloads).
+async fn fetch_index_update(dir: String) -> Result<bool, String> {
+    if dir.trim().is_empty() {
+        return Err("kein lokaler Index-Ordner".into());
+    }
+    // Großzügiger Download-Client: der 20-s-Gesamt-Timeout des Standard-Clients bricht den
+    // 72-MB-serienstream-Snapshot auf mobiler Leitung mitten im Body ab. 1.1.1.1 bleibt.
+    let client = vindex_desktop::core::http::download_client().map_err(|e| e.to_string())?;
+    // Erst den kleinen Zeitstempel — spart den großen Download, wenn nichts neu ist.
+    let remote = client
+        .get(format!("{INDEX_RELEASE_BASE}/updated.txt"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?
+        .trim()
+        .to_string();
+    let stamp_path = std::path::Path::new(&dir).join("release-updated.txt");
+    let local = std::fs::read_to_string(&stamp_path)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if !remote.is_empty() && remote == local {
+        return Ok(false);
+    }
+    // Immer in einem frischen Incoming-Ordner arbeiten — nie eine Teil-Datei konsumieren.
+    let incoming = format!("{dir}-incoming");
+    let _ = std::fs::remove_dir_all(&incoming);
+    const MAX_SNAPSHOT: u64 = 300 * 1024 * 1024;
+    let applied: Result<bool, String> = async {
+        std::fs::create_dir_all(&incoming).map_err(|e| e.to_string())?;
+        let mut sizes: [(&str, u64); 3] = [("aniworld", 0), ("serienstream", 0), ("filmo", 0)];
+        for (portal, size) in sizes.iter_mut() {
+            let mut resp = client
+                .get(format!("{INDEX_RELEASE_BASE}/{portal}.db.zst"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?;
+            if resp.content_length().is_some_and(|l| l > MAX_SNAPSHOT) {
+                return Err(format!("{portal}-Snapshot zu groß"));
+            }
+            use std::io::Write;
+            let mut file = std::fs::File::create(format!("{incoming}/{portal}.db.zst"))
+                .map_err(|e| e.to_string())?;
+            let mut written: u64 = 0;
+            while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+                written += chunk.len() as u64;
+                if written > MAX_SNAPSHOT {
+                    return Err(format!("{portal}-Snapshot zu groß"));
+                }
+                file.write_all(&chunk).map_err(|e| e.to_string())?;
+            }
+            *size = written;
+        }
+        // Verifiziert + atomar; ein kaputter/fremder Snapshot ersetzt nie eine intakte DB.
+        vindex_desktop::ensure_index_unpacked(&incoming, &dir).map_err(|e| e.to_string())?;
+        // ensure_unpacked schreibt pro Portal einen `.stamp` (= Quell-Byte-Länge) nur bei
+        // erfolgreichem Tausch → „alle drei übernommen" = jeder .stamp passt zur Größe.
+        Ok(sizes.iter().all(|(portal, size)| {
+            std::fs::read_to_string(format!("{dir}/{portal}.stamp"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                == Some(*size)
+        }))
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(&incoming);
+    let all_applied = applied?;
+    // Release-Stempel erst merken, wenn ALLE drei Portale sauber übernommen wurden.
+    if all_applied {
+        let _ = std::fs::write(&stamp_path, &remote);
+    }
+    Ok(all_applied)
+}
+
+/// Index auf Knopfdruck (Settings) bzw. beim Start aktualisieren. `true` = neuer Stand geladen.
+#[tauri::command]
+async fn index_update() -> Result<bool, String> {
+    fetch_index_update(vindex_desktop::index_dir()).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "android")]
@@ -1250,10 +1404,40 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(backend)
+        .setup(|app| {
+            use tauri::Manager;
+            // Index in den App-Datenordner (auf Android beschreibbar) legen und
+            // VINDEX_INDEX_DIR darauf setzen — die Facade liest die Variable bei jeder
+            // Abfrage frisch, also VOR dem ersten catalog/discover-Call aus dem Frontend.
+            if let Ok(base) = app.path().app_data_dir() {
+                let dir = base.join("index");
+                let _ = std::fs::create_dir_all(&dir);
+                let dir_s = dir.to_string_lossy().into_owned();
+                if std::env::var("VINDEX_INDEX_DIR")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .is_none()
+                {
+                    std::env::set_var("VINDEX_INDEX_DIR", &dir_s);
+                }
+                // Index im Hintergrund seeden/aktualisieren (täglicher Release-Stand).
+                // Non-blocking; meldet dem Frontend per Event, wenn ein neuer Stand kam,
+                // damit die aktuelle Ansicht (jetzt index-basiert) neu lädt.
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(true) = fetch_index_update(vindex_desktop::index_dir()).await {
+                        use tauri::Emitter;
+                        let _ = handle.emit("index:updated", ());
+                    }
+                });
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             core_probe,
             catalog,
             search,
+            discover,
             seasons,
             episodes,
             title_meta,
@@ -1266,7 +1450,9 @@ pub fn run() {
             saf_pick,
             saf_status,
             saf_clear,
-            playback_ended
+            playback_ended,
+            index_status,
+            index_update
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");

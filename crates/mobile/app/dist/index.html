@@ -29,6 +29,20 @@
         background: linear-gradient(90deg,#7c5cff,#b14cff,#ff4d9d);
         -webkit-background-clip: text; background-clip: text; color: transparent; }
       .searchrow { display: flex; gap: 8px; margin-top: 10px; }
+      /* Filter-/Sortierleiste: eine Zeile, horizontal scrollbar (native Selects,
+         auf Android-WebView zuverlässig + bedienbar). Nur auf den Portal-Tabs. */
+      .filters { display: flex; gap: 8px; margin-top: 10px; overflow-x: auto;
+        -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+      .filters::-webkit-scrollbar { display: none; }
+      .filters select {
+        flex: none; padding: 8px 28px 8px 11px; border-radius: 10px;
+        border: 1px solid var(--line); background: var(--surface2); color: var(--text);
+        font-size: 13px; font-weight: 600; appearance: none; -webkit-appearance: none;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23a79fc4' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+        background-repeat: no-repeat; background-position: right 10px center;
+      }
+      /* Ein gesetzter (aktiver) Filter wird farblich hervorgehoben. */
+      .filters select.active { border-color: var(--accent); color: #fff; }
       input {
         flex: 1; min-width: 0; padding: 11px 14px; border-radius: 12px;
         border: 1px solid var(--line); background: var(--surface2); color: var(--text); font-size: 15px;
@@ -132,6 +146,31 @@
         <input id="q" type="search" placeholder="Suchen …" enterkeyhint="search" />
         <button id="gear" class="gear" aria-label="Einstellungen">⚙</button>
       </div>
+      <div class="filters" id="filters" hidden>
+        <select id="fsort" aria-label="Sortierung">
+          <option value="az">A–Z</option>
+          <option value="za">Z–A</option>
+          <option value="rating_desc">Bewertung</option>
+          <option value="popular">Beliebt</option>
+          <option value="newest">Neueste</option>
+          <option value="year_desc">Jahr ↓</option>
+          <option value="year_asc">Jahr ↑</option>
+        </select>
+        <select id="fgenre" aria-label="Genre"></select>
+        <select id="fyear" aria-label="Jahr"></select>
+        <select id="flang" aria-label="Sprache">
+          <option value="">Alle Sprachen</option>
+          <option value="German Dub">German Dub</option>
+          <option value="German Sub">German Sub</option>
+          <option value="English Sub">English Sub</option>
+          <option value="English Dub">English Dub</option>
+        </select>
+        <select id="fstatus" aria-label="Status" hidden>
+          <option value="">Jeder Status</option>
+          <option value="ongoing">Laufend</option>
+          <option value="completed">Abgeschlossen</option>
+        </select>
+      </div>
     </header>
     <main>
       <div id="status">Lade …</div>
@@ -170,6 +209,18 @@
           <div class="sbtns">
             <button class="primary" id="safpick">Ordner wählen</button>
             <button id="safclear" hidden>Auf öffentlich zurücksetzen</button>
+          </div>
+        </div>
+        <div class="srow">
+          <h3>Katalog-Index</h3>
+          <p>
+            Schneller, offline-fähiger Katalog mit Filtern (Genre, Jahr, Sprache, Status,
+            Bewertung) — ein täglich aktualisierter Schnappschuss der Portale (~88&nbsp;MB).
+            Ohne Index läuft das Browsen live und ohne diese Filter.
+          </p>
+          <p>Aktuell: <span class="val" id="idxval">wird geprüft …</span></p>
+          <div class="sbtns">
+            <button class="primary" id="idxupdate">Index laden / aktualisieren</button>
           </div>
         </div>
       </div>

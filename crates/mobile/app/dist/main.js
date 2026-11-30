@@ -12,6 +12,128 @@ const navBtns = [...document.querySelectorAll("nav button")];
 
 let portal = "aniworld";
 
+// ---- Filter/Sortierung (dieselbe discover-Facade wie Desktop) ----------------
+// Kuratierte Genre-Slugs je Portal (roh in die Portal-URL gebaut → ASCII-Slugs,
+// gespiegelt vom Desktop). Leeres Genre = ganzer Katalog.
+const GENRES = {
+  aniworld: [
+    ["action", "Action"], ["abenteuer", "Abenteuer"], ["drama", "Drama"],
+    ["fantasy", "Fantasy"], ["horror", "Horror"], ["thriller", "Thriller"],
+    ["mystery", "Mystery"], ["scifi", "Sci-Fi"], ["romanze", "Romanze"],
+    ["sport", "Sport"], ["ecchi", "Ecchi"], ["harem", "Harem"],
+    ["mecha", "Mecha"], ["krimi", "Krimi"],
+  ],
+  serienstream: [
+    ["action", "Action"], ["drama", "Drama"], ["thriller", "Thriller"],
+    ["horror", "Horror"], ["fantasy", "Fantasy"], ["mystery", "Mystery"],
+    ["animation", "Animation"], ["abenteuer", "Abenteuer"], ["krimi", "Krimi"],
+    ["dokumentation", "Dokumentation"], ["western", "Western"],
+  ],
+  filmo: [
+    ["action", "Action"], ["adventure", "Adventure"], ["animation", "Animation"],
+    ["comedy", "Comedy"], ["crime", "Crime"], ["documentary", "Documentary"],
+    ["drama", "Drama"], ["family", "Family"], ["fantasy", "Fantasy"],
+    ["history", "History"], ["horror", "Horror"], ["music", "Music"],
+    ["mystery", "Mystery"], ["romance", "Romance"], ["science-fiction", "Science-Fiction"],
+    ["thriller", "Thriller"], ["war", "War"], ["western", "Western"],
+  ],
+};
+
+const filtersEl = document.getElementById("filters");
+const fSortEl = document.getElementById("fsort");
+const fGenreEl = document.getElementById("fgenre");
+const fYearEl = document.getElementById("fyear");
+const fLangEl = document.getElementById("flang");
+const fStatusEl = document.getElementById("fstatus");
+
+// Jahr-Dropdown einmalig füllen (1970 … aktuelles Jahr, neueste zuerst).
+(function fillYears() {
+  const now = new Date().getFullYear();
+  let html = '<option value="">Alle Jahre</option>';
+  for (let y = now; y >= 1970; y--) html += `<option value="${y}">${y}</option>`;
+  fYearEl.innerHTML = html;
+})();
+
+// Basis-Trefferliste der aktuellen Filter (ohne A–Z/Z–A — die sortiert der Client,
+// damit das bloße Umschalten A–Z↔Z–A nicht neu lädt).
+let baseHits = [];
+
+// Nur A–Z/Z–A sortiert der Client; die Server-Sorts liefert discover schon geordnet.
+function clientSorted(hits) {
+  const s = fSortEl.value;
+  if (s === "az") return [...hits].sort((a, b) => a.title.localeCompare(b.title));
+  if (s === "za") return [...hits].sort((a, b) => b.title.localeCompare(a.title));
+  return hits;
+}
+
+// Aktive (gesetzte) Selects farblich markieren; Sort ist „aktiv", sobald ≠ A–Z.
+function markActive() {
+  fSortEl.classList.toggle("active", fSortEl.value !== "az");
+  fGenreEl.classList.toggle("active", !!fGenreEl.value);
+  fYearEl.classList.toggle("active", !!fYearEl.value);
+  fLangEl.classList.toggle("active", !!fLangEl.value);
+  fStatusEl.classList.toggle("active", !!fStatusEl.value);
+}
+
+// A–Z/Z–A → kein Server-Sort; sonst der gewählte Wert.
+function serverSort() {
+  const s = fSortEl.value;
+  return s === "az" || s === "za" ? null : s;
+}
+
+// Genre-Optionen fürs aktuelle Portal setzen, Status-Select nur bei aniworld zeigen
+// (nur dort steht ein belegter Serienstatus im Index), restliche Filter zurücksetzen.
+function resetFiltersFor(p) {
+  let html = '<option value="">Alle Genres</option>';
+  for (const [slug, label] of GENRES[p] || []) html += `<option value="${slug}">${label}</option>`;
+  fGenreEl.innerHTML = html;
+  fSortEl.value = "az";
+  fYearEl.value = "";
+  fLangEl.value = "";
+  fStatusEl.value = "";
+  fStatusEl.hidden = p !== "aniworld";
+  markActive();
+}
+
+// Aktuelle Filter anwenden: discover aufrufen, Basisliste merken, mit Client-Sort rendern.
+async function applyFilters() {
+  markActive();
+  setStatus(`Lade ${PORTALS[portal]} …`);
+  try {
+    baseHits = await invoke("discover", {
+      portal,
+      genre: fGenreEl.value || null,
+      year: fYearEl.value ? Number(fYearEl.value) : null,
+      language: fLangEl.value || null,
+      status: fStatusEl.value || null,
+      sort: serverSort(),
+    });
+    render(clientSorted(baseHits), PORTALS[portal]);
+  } catch (e) {
+    setStatus("Fehler: " + e);
+  }
+}
+
+// Sortierung gewechselt: nur neu laden, wenn sich der Server-Sort ändert; der reine
+// A–Z↔Z–A-Wechsel sortiert die vorhandene Basisliste clientseitig (kein Netz).
+let prevServerSort = null;
+fSortEl.addEventListener("change", () => {
+  const next = serverSort();
+  if (next === prevServerSort) {
+    markActive();
+    render(clientSorted(baseHits), PORTALS[portal]);
+  } else {
+    prevServerSort = next;
+    applyFilters();
+  }
+});
+for (const el of [fGenreEl, fYearEl, fLangEl, fStatusEl]) {
+  el.addEventListener("change", () => {
+    prevServerSort = serverSort();
+    applyFilters();
+  });
+}
+
 function setStatus(text) {
   statusEl.textContent = text;
   statusEl.hidden = !text;
@@ -49,6 +171,13 @@ async function loadCover(card, url) {
   }
 }
 
+// Defensive: der Live-Fallback (ohne Index) liefert bei manchen Portal-Listen rohes
+// Karten-HTML im Titel — Tags entfernen, Whitespace glätten. Saubere Titel bleiben unberührt.
+function cleanTitle(s) {
+  if (!s || s.indexOf("<") < 0) return s || "";
+  return s.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}
+
 function render(hits, label) {
   gridEl.replaceChildren();
   if (!hits.length) {
@@ -57,17 +186,18 @@ function render(hits, label) {
   }
   const frag = document.createDocumentFragment();
   for (const h of hits.slice(0, MAX_RENDER)) {
+    const title = cleanTitle(h.title);
     const card = document.createElement("div");
     card.className = "card";
     card.dataset.url = h.url;
     const t = document.createElement("div");
     t.className = "t";
-    t.textContent = h.title;
+    t.textContent = title;
     const s = document.createElement("div");
     s.className = "s";
     s.textContent = label;
     card.append(t, s);
-    card.addEventListener("click", () => openDetail(h.url, h.title));
+    card.addEventListener("click", () => openDetail(h.url, title));
     coverObserver.observe(card);
     frag.append(card);
   }
@@ -86,16 +216,16 @@ async function loadCatalog(p) {
   portal = p;
   qEl.value = "";
   navBtns.forEach((b) => b.classList.toggle("on", b.dataset.portal === p));
-  setStatus(`Lade ${PORTALS[p]} …`);
-  try {
-    render(await invoke("catalog", { portal: p }), PORTALS[p]);
-  } catch (e) {
-    setStatus("Fehler: " + e);
-  }
+  resetFiltersFor(p);
+  filtersEl.hidden = false;
+  prevServerSort = null;
+  await applyFilters();
 }
 
 async function doSearch(kw) {
   if (!kw.trim()) return loadCatalog(portal);
+  // Suche überschreibt die Filter (eigener Pfad, portalübergreifend) → Leiste ausblenden.
+  filtersEl.hidden = true;
   setStatus("Suche …");
   try {
     render(await invoke("search", { keyword: kw.trim() }), "Suche");
@@ -304,6 +434,7 @@ document.getElementById("dback").addEventListener("click", () => {
 async function loadLibrary(btn) {
   navBtns.forEach((b) => b.classList.toggle("on", b === btn));
   qEl.value = "";
+  filtersEl.hidden = true;
   setStatus("Lade Bibliothek …");
   try {
     const items = JSON.parse((await invoke("downloads")) || "[]");
@@ -370,9 +501,54 @@ async function refreshSaf() {
   }
 }
 
+// ---- Katalog-Index (offline-Filter) -----------------------------------------
+const idxValEl = document.getElementById("idxval");
+const idxUpdateBtn = document.getElementById("idxupdate");
+
+async function refreshIndex() {
+  try {
+    const s = await invoke("index_status");
+    if (s && s.ready) {
+      const total = (s.aniworld || 0) + (s.serienstream || 0) + (s.filmo || 0);
+      idxValEl.textContent = `geladen — ${total.toLocaleString("de-DE")} Titel`;
+    } else {
+      idxValEl.textContent = "nicht geladen (Browsen läuft live)";
+    }
+  } catch (_) {
+    idxValEl.textContent = "unbekannt";
+  }
+}
+
+idxUpdateBtn.addEventListener("click", async () => {
+  const prev = idxUpdateBtn.textContent;
+  idxUpdateBtn.disabled = true;
+  idxUpdateBtn.textContent = "Lädt … (~88 MB)";
+  try {
+    const updated = await invoke("index_update");
+    idxUpdateBtn.textContent = updated ? "Aktualisiert ✓" : "Schon aktuell ✓";
+    await refreshIndex();
+    // Portal offen? Neu laden — jetzt index-basiert (saubere Titel, echte Filter).
+    if (!filtersEl.hidden && detailEl.hidden) loadCatalog(portal);
+  } catch (e) {
+    idxValEl.textContent = "Fehler: " + e;
+  } finally {
+    setTimeout(() => {
+      idxUpdateBtn.disabled = false;
+      idxUpdateBtn.textContent = prev;
+    }, 2500);
+  }
+});
+
+// Startup-Seed/Refresh des Kerns übernommen → aktuelle Portal-Ansicht neu laden.
+window.__TAURI__.event.listen("index:updated", () => {
+  refreshIndex();
+  if (!filtersEl.hidden && detailEl.hidden && settingsEl.hidden) loadCatalog(portal);
+});
+
 document.getElementById("gear").addEventListener("click", () => {
   settingsEl.hidden = false;
   refreshSaf();
+  refreshIndex();
 });
 document.getElementById("sback").addEventListener("click", () => {
   settingsEl.hidden = true;
