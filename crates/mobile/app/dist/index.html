@@ -48,6 +48,10 @@
         border: 1px solid var(--line); background: var(--surface2); color: var(--text); font-size: 15px;
       }
       main { padding: 12px 12px calc(84px + var(--safe-bottom)); min-height: 60dvh; }
+      /* Pull-to-Refresh-Hinweis (wird per JS beim Ziehen eingeblendet). */
+      #ptr { position: fixed; left: 0; right: 0; top: calc(var(--safe-top) + 4px); z-index: 9;
+        text-align: center; font-size: 12.5px; font-weight: 600; color: var(--muted);
+        pointer-events: none; transform: translateY(-40px); }
       #status { color: var(--muted); padding: 24px 8px; text-align: center; }
       .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--mincol, 120px), 1fr)); gap: 10px; }
       /* Virtualisiertes Grid: Außencontainer ist nur ein Höhen-Platzhalter, das sichtbare
@@ -200,6 +204,7 @@
         </select>
       </div>
     </header>
+    <div id="ptr" hidden>Ziehen zum Aktualisieren</div>
     <main>
       <div id="status">Lade …</div>
       <div id="grid" class="grid" hidden></div>

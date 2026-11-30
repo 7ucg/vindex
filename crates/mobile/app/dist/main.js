@@ -1279,4 +1279,79 @@ document.addEventListener("visibilitychange", () => {
   maybeAutoNext();
 });
 
+// ---- Pull-to-Refresh ---------------------------------------------------------
+// Nur am Anfang eines Portal-Grids (nicht Home/Bibliothek/Suche/Detail/Settings).
+// Zieht man am oberen Rand nach unten, lädt die aktuelle Ansicht neu (applyFilters).
+const ptrEl = document.getElementById("ptr");
+const PTR_THRESHOLD = 80;
+let ptrStartY = 0,
+  ptrActive = false,
+  ptrDist = 0,
+  ptrBusy = false;
+window.ptrRefreshes = 0;
+function ptrEligible() {
+  return !ptrBusy && !filtersEl.hidden && detailEl.hidden && settingsEl.hidden && window.scrollY <= 0;
+}
+function ptrReset() {
+  ptrDist = 0;
+  ptrEl.hidden = true;
+  ptrEl.style.transform = "translateY(-40px)";
+  ptrEl.style.opacity = "";
+}
+window.addEventListener(
+  "touchstart",
+  (e) => {
+    if (!ptrEligible() || e.touches.length !== 1) {
+      ptrActive = false;
+      return;
+    }
+    ptrStartY = e.touches[0].clientY;
+    ptrActive = true;
+    ptrDist = 0;
+  },
+  { passive: true },
+);
+window.addEventListener(
+  "touchmove",
+  (e) => {
+    if (!ptrActive) return;
+    const dy = e.touches[0].clientY - ptrStartY;
+    if (dy <= 0 || window.scrollY > 0) {
+      // Nach oben / nicht mehr am Anfang → normaler Scroll, abbrechen.
+      if (ptrDist > 0) ptrReset();
+      ptrActive = false;
+      return;
+    }
+    ptrDist = Math.min(dy * 0.5, 120); // gedämpft
+    ptrEl.hidden = false;
+    ptrEl.style.transform = `translateY(${Math.min(ptrDist - 40, 8)}px)`;
+    ptrEl.style.opacity = String(Math.min(ptrDist / PTR_THRESHOLD, 1));
+    ptrEl.textContent = ptrDist >= PTR_THRESHOLD ? "Loslassen zum Aktualisieren" : "Ziehen zum Aktualisieren";
+    e.preventDefault(); // native Overscroll unterdrücken, solange wir ziehen
+  },
+  { passive: false },
+);
+window.addEventListener("touchend", async () => {
+  if (!ptrActive) return;
+  ptrActive = false;
+  const trigger = ptrDist >= PTR_THRESHOLD;
+  if (!trigger) {
+    ptrReset();
+    return;
+  }
+  ptrBusy = true;
+  ptrEl.hidden = false;
+  ptrEl.style.transform = "translateY(8px)";
+  ptrEl.style.opacity = "1";
+  ptrEl.textContent = "Aktualisiere …";
+  try {
+    await applyFilters();
+    window.ptrRefreshes++;
+  } catch (_) {
+    /* egal */
+  }
+  ptrReset();
+  ptrBusy = false;
+});
+
 loadCatalog("aniworld");
