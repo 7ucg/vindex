@@ -85,8 +85,10 @@ class PlayerActivity : ComponentActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
         // CC-Button für Untertitel-/Audiospur-Auswahl; Geschwindigkeit sitzt im
-        // Zahnrad-Menü der Default-Controls.
+        // Zahnrad-Menü der Default-Controls. Zusätzlich die ±10-s-Spul-Buttons zeigen.
         playerView.setShowSubtitleButton(true)
+        playerView.setShowRewindButton(true)
+        playerView.setShowFastForwardButton(true)
         root.addView(playerView)
 
         val skipBtn = Button(this)
@@ -132,6 +134,9 @@ class PlayerActivity : ComponentActivity() {
         }
         val p = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            // Feinere Spul-Schritte als die 5/15-s-Defaults.
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
             .build()
         playerView.player = p
         // Folge zu Ende: Resume verwerfen, "last_ended"-Marker setzen (fürs automatische
