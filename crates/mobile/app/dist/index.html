@@ -128,6 +128,10 @@
       #detail .dmeta { color: var(--muted); font-size: 12.5px; font-weight: 600; margin: 0 0 8px; }
       #detail .dmeta:empty { margin: 0; }
       #detail .desc { color: var(--muted); font-size: 13.5px; line-height: 1.5; margin: 0 0 14px; }
+      #detail .dlangs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+      #detail .dlangs button { border: 1px solid var(--line); background: var(--surface2);
+        color: var(--muted); padding: 7px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+      #detail .dlangs button.on { color: #fff; background: var(--accent); border-color: transparent; }
       #detail .seasons { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; }
       #detail .seasons button { flex: none; border: 1px solid var(--line); background: var(--surface2);
         color: var(--muted); padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; }
@@ -239,6 +243,7 @@
       <div class="dbody">
         <div class="dmeta" id="dmeta"></div>
         <p class="desc" id="ddesc"></p>
+        <div class="dlangs" id="dlangs"></div>
         <div class="seasons" id="dseasons"></div>
         <div class="eps" id="deps"></div>
       </div>

@@ -471,9 +471,11 @@ const dtitleEl = document.getElementById("dtitle");
 const dstarEl = document.getElementById("dstar");
 const dmetaEl = document.getElementById("dmeta");
 const ddescEl = document.getElementById("ddesc");
+const dlangsEl = document.getElementById("dlangs");
 const dseasonsEl = document.getElementById("dseasons");
 const depsEl = document.getElementById("deps");
 let curUrl = null;
+let curLang = null; // gewählte Sprachvariante (null = Auto/Fallback)
 
 function pad(n) {
   return n < 10 ? "0" + n : "" + n;
@@ -669,7 +671,7 @@ async function runQueue() {
         season: e.season,
         episode: e.episode,
         isFilm: e.season === 0,
-        lang: null,
+        lang: curLang,
       });
       btn.textContent = "✓";
     } catch (err) {
@@ -705,7 +707,7 @@ async function playEpisode(e, badge) {
   try {
     // Stream auflösen und AniSkip parallel (AniSkip darf nicht blockieren/scheitern).
     const [r, skips] = await Promise.all([
-      invoke("resolve", { url: e.url }),
+      invoke("resolve", { url: e.url, lang: curLang }),
       invoke("aniskip", { url: e.url, season: e.season, episode: e.episode }).catch(() => []),
     ]);
     await invoke("play", {
@@ -733,6 +735,27 @@ async function openDetail(url, title) {
   dstarEl.textContent = wlHas(url) ? "★" : "☆";
   dmetaEl.textContent = "";
   ddescEl.textContent = "";
+  curLang = null;
+  dlangsEl.replaceChildren();
+  // Sprachvarianten (parallel): Auto + verfügbare Sprachen als Chips.
+  invoke("available_languages", { url })
+    .then((langs) => {
+      dlangsEl.replaceChildren();
+      if (curUrl !== url || !langs || !langs.length) return;
+      const mk = (label, val) => {
+        const b = document.createElement("button");
+        b.textContent = label;
+        if (curLang === val) b.classList.add("on");
+        b.addEventListener("click", () => {
+          curLang = val;
+          [...dlangsEl.children].forEach((x) => x.classList.toggle("on", x === b));
+        });
+        return b;
+      };
+      dlangsEl.append(mk("Auto", null));
+      for (const l of langs) dlangsEl.append(mk(l, l));
+    })
+    .catch(() => {});
   dseasonsEl.replaceChildren();
   depsEl.replaceChildren();
   detailEl.hidden = false;

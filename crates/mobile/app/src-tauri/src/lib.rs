@@ -156,6 +156,33 @@ async fn title_meta(url: String, backend: tauri::State<'_, Backend>) -> Result<T
     })
 }
 
+/// Kanonischer Sprach-Label (von `Language::from_str` wieder akzeptiert).
+fn lang_label(l: vindex_desktop::core::model::Language) -> &'static str {
+    use vindex_desktop::core::model::Language;
+    match l {
+        Language::GermanDub => "German Dub",
+        Language::GermanSub => "German Sub",
+        Language::EnglishSub => "English Sub",
+        Language::EnglishDub => "English Dub",
+    }
+}
+
+/// Verfügbare Sprachvarianten eines Titels (für die Sprachauswahl im Detail).
+#[tauri::command]
+async fn available_languages(
+    url: String,
+    backend: tauri::State<'_, Backend>,
+) -> Result<Vec<String>, String> {
+    let langs = backend
+        .available_languages(&url)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(langs
+        .into_iter()
+        .map(|l| lang_label(l).to_string())
+        .collect())
+}
+
 /// Poster eines Titels als `data:`-URI (für das Grid). Die Poster-URL kommt aus dem
 /// Index; das Bild wird über den **1.1.1.1-Client** geholt (die Portal-Domain ist
 /// system-DNS-blockiert) und als data:-URI zurückgegeben (CSP erlaubt `data:`,
@@ -1571,6 +1598,7 @@ pub fn run() {
             catalog,
             search,
             discover,
+            available_languages,
             seasons,
             episodes,
             title_meta,
