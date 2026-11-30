@@ -45,7 +45,11 @@ object DownloadExport {
             } else {
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             }
-            val proj = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME)
+            val proj = arrayOf(
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.SIZE,
+            )
             val sel: String?
             val args: Array<String>?
             if (Build.VERSION.SDK_INT >= 29) {
@@ -60,11 +64,13 @@ object DownloadExport {
             )?.use { c ->
                 val idCol = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                 val nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                val sizeCol = c.getColumnIndex(MediaStore.Video.Media.SIZE)
                 while (c.moveToNext()) {
                     val id = c.getLong(idCol)
                     val name = c.getString(nameCol) ?: continue
+                    val size = if (sizeCol >= 0) c.getLong(sizeCol) else 0L
                     val uri = ContentUris.withAppendedId(collection, id)
-                    arr.put(JSONObject().put("name", name).put("uri", uri.toString()))
+                    arr.put(JSONObject().put("name", name).put("uri", uri.toString()).put("size", size))
                 }
             }
         } catch (_: Throwable) {

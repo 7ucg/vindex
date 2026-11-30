@@ -48,6 +48,17 @@ function fmtTime(ms) {
     h = Math.floor(m / 60);
   return h > 0 ? `${h}:${pad(m % 60)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
+function fmtBytes(n) {
+  if (!n || n < 0) return "0 B";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0,
+    v = n;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
+}
 // aniworld/serienstream: Titel-URL ist alles vor „/staffel-…"; Filme bleiben wie sie sind.
 function deriveTitleUrl(epUrl) {
   const i = epUrl.indexOf("/staffel-");
@@ -1249,6 +1260,13 @@ async function loadLibrary(btn) {
       card.addEventListener("click", () => playLocal(it.uri, card));
       frag.append(card);
     }
+    // Speicherverbrauch: Gesamtgröße aller Downloads oben anzeigen.
+    const totalBytes = items.reduce((a, it) => a + (Number(it.size) || 0), 0);
+    const info = document.createElement("div");
+    info.className = "s";
+    info.style.cssText = "grid-column:1/-1;color:var(--muted);padding:2px 4px 8px";
+    info.textContent = `${items.length} ${items.length === 1 ? "Download" : "Downloads"} · ${fmtBytes(totalBytes)}`;
+    gridEl.append(info);
     gridEl.append(frag);
     setStatus("");
   } catch (e) {

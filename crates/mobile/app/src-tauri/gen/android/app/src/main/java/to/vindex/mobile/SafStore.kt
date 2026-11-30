@@ -122,7 +122,7 @@ object SafStore {
                         name.endsWith(".mp4", true) ||
                         name.endsWith(".ts", true)
                 if (!vid) continue
-                arr.put(JSONObject().put("name", name).put("uri", f.uri.toString()))
+                arr.put(JSONObject().put("name", name).put("uri", f.uri.toString()).put("size", f.length()))
             }
         } catch (_: Throwable) {
         }
