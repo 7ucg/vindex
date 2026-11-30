@@ -813,7 +813,46 @@ async function loadHome(btn) {
       frag.append(card);
     }
   }
-  const hasOwn = cont.length || wl.length;
+  // Verlauf: zuletzt gesehene Serien (aus cw), die nicht gerade im Weiterschauen stehen,
+  // je Titel ein Eintrag, neueste zuerst.
+  const inProgress = new Set(cont.map((it) => (it.meta && it.meta.titleUrl) || deriveTitleUrl(it.url)));
+  const histMap = new Map();
+  for (const [epUrl, meta] of Object.entries(cw)) {
+    const tUrl = (meta && meta.titleUrl) || deriveTitleUrl(epUrl);
+    if (inProgress.has(tUrl)) continue;
+    const ts = (meta && meta.ts) || 0;
+    const prev = histMap.get(tUrl);
+    if (!prev || ts > prev.ts) {
+      histMap.set(tUrl, {
+        title: (meta && meta.title) || prettySlug(epUrl),
+        titleUrl: tUrl,
+        portal: (meta && meta.portal) || "",
+        ts,
+      });
+    }
+  }
+  const hist = [...histMap.values()].sort((a, b) => b.ts - a.ts).slice(0, 12);
+  if (hist.length) {
+    frag.append(sec("Zuletzt gesehen"));
+    for (const it of hist) {
+      const card = document.createElement("div");
+      card.className = "card";
+      if (it.titleUrl) {
+        card.dataset.url = it.titleUrl;
+        coverObserver.observe(card);
+      }
+      const t = document.createElement("div");
+      t.className = "t";
+      t.textContent = it.title;
+      const s = document.createElement("div");
+      s.className = "s";
+      s.textContent = it.portal || "gesehen";
+      card.append(t, s);
+      card.addEventListener("click", () => openDetail(it.titleUrl, it.title));
+      frag.append(card);
+    }
+  }
+  const hasOwn = cont.length || wl.length || hist.length;
   if (hasOwn) {
     gridEl.append(frag);
     setStatus("");
