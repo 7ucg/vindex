@@ -407,9 +407,114 @@ fn export_to_movies(src_path: &str, display_name: &str) -> bool {
     res.unwrap_or(false)
 }
 
+/// Rückgabetyp-Wahl für [`call_app_static`].
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy)]
+enum AppRet {
+    Str,
+    Bool,
+    Void,
+}
+
+/// Ergebnis von [`call_app_static`] (bei Fehler der jeweilige Default: "" bzw. false).
+#[cfg(target_os = "android")]
+enum AppOut {
+    Str(String),
+    Bool(bool),
+}
+
+/// Ruft eine statische Methode `method` (Signatur `sig`) auf der App-Klasse
+/// `to.vindex.mobile.<class>` auf. Lädt die Klasse über den App-ClassLoader (frischer
+/// tokio-Thread kennt sonst nur den System-Loader → NoClassDefFound). Mit `ctx=true`
+/// wird der Android-`Context` als erstes Argument übergeben, danach `str_args` als
+/// `String`-Argumente. `want` wählt den Rückgabetyp; jeder Fehler ⇒ Default.
+#[cfg(target_os = "android")]
+fn call_app_static(
+    class: &str,
+    ctx: bool,
+    method: &str,
+    sig: &str,
+    str_args: &[&str],
+    want: AppRet,
+) -> AppOut {
+    use jni::objects::{JClass, JObject, JString, JValue};
+    use jni::signature::RuntimeMethodSignature;
+    use jni::strings::JNIString;
+    use jni::sys::jobject;
+    let c = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(c.vm().cast()) };
+    let raw_ctx = c.context();
+    let res: Result<AppOut, jni::errors::Error> = vm.attach_current_thread(|env| {
+        let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
+        let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
+        let loader = env
+            .call_method(
+                &context,
+                jni::jni_str!("getClassLoader"),
+                gcl.method_signature(),
+                &[],
+            )?
+            .l()?;
+        let cname: JObject = env.new_string(class)?.into();
+        let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
+        let class_obj = env
+            .call_method(
+                &loader,
+                jni::jni_str!("loadClass"),
+                lc.method_signature(),
+                &[JValue::Object(&cname)],
+            )?
+            .l()?;
+        let klass = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
+        let jstrings: Vec<JObject> = str_args
+            .iter()
+            .map(|s| env.new_string(*s).map(|j| j.into()))
+            .collect::<Result<_, _>>()?;
+        let mut argv: Vec<JValue> = Vec::new();
+        if ctx {
+            argv.push(JValue::Object(&context));
+        }
+        for js in &jstrings {
+            argv.push(JValue::Object(js));
+        }
+        let msig = RuntimeMethodSignature::from_str(sig)?;
+        let mname = JNIString::from(method);
+        let ret = env.call_static_method(&klass, &*mname, msig.method_signature(), &argv)?;
+        Ok(match want {
+            AppRet::Str => {
+                let obj = ret.l()?;
+                let jstr = unsafe { JString::from_raw(env, obj.as_raw() as jobject) };
+                AppOut::Str(env.get_string(&jstr).map(Into::into).unwrap_or_default())
+            }
+            AppRet::Bool => AppOut::Bool(ret.z()?),
+            AppRet::Void => AppOut::Bool(true),
+        })
+    });
+    res.unwrap_or(match want {
+        AppRet::Str => AppOut::Str(String::new()),
+        AppRet::Bool | AppRet::Void => AppOut::Bool(false),
+    })
+}
+
+/// Ist ein eigener SAF-Zielordner gesetzt? (dann export/list über den Baum statt MediaStore).
+#[cfg(target_os = "android")]
+fn saf_tree_set() -> bool {
+    matches!(
+        call_app_static(
+            "to.vindex.mobile.SafStore",
+            true,
+            "treeUriString",
+            "(Landroid/content/Context;)Ljava/lang/String;",
+            &[],
+            AppRet::Str,
+        ),
+        AppOut::Str(ref s) if !s.is_empty()
+    )
+}
+
 /// Lädt eine Episode/einen Film herunter (derselbe Kern-Pfad wie Desktop:
-/// resolve + nativer HLS, ffmpeg-frei). Zielordner vorerst app-privat (SAF folgt).
-/// Fortschritt geht als `download:progress`-Event ans Frontend. Gibt den Zielpfad zurück.
+/// resolve + nativer HLS, ffmpeg-frei). Ziel: eigener SAF-Ordner, falls gesetzt, sonst
+/// öffentlich (Movies/vindex). Fortschritt als `download:progress`-Event. Gibt Zielpfad zurück.
 #[tauri::command]
 async fn download(
     url: String,
@@ -532,12 +637,33 @@ async fn download(
     #[cfg(target_os = "android")]
     fg_download_stop();
     let path = result.map_err(|e| e.to_string())?;
-    // Ins öffentliche Movies/vindex exportieren (sichtbar in Dateimanager/Galerie);
-    // klappt das, die app-private Kopie löschen.
+    // Zielordner-Export: ist ein eigener SAF-Ordner gesetzt, kommt die Datei dort hin
+    // (privat, nutzergewählt); sonst ins öffentliche Movies/vindex (sichtbar in
+    // Dateimanager/Galerie). Klappt der Export, die app-private Kopie löschen.
     #[cfg(target_os = "android")]
     {
         let name = format!("{marker}.mkv");
-        if export_to_movies(&path.to_string_lossy(), &name) {
+        let src = path.to_string_lossy().into_owned();
+        if saf_tree_set() {
+            let exported = matches!(
+                call_app_static(
+                    "to.vindex.mobile.SafStore",
+                    true,
+                    "export",
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                    &[&src, &name, "video/x-matroska"],
+                    AppRet::Str,
+                ),
+                AppOut::Str(ref u) if !u.is_empty()
+            );
+            if exported {
+                let _ = std::fs::remove_file(&path);
+                return Ok(format!("Ordner/{name}"));
+            }
+            // SAF gesetzt, Export scheiterte → app-private Datei behalten.
+            return Ok(src);
+        }
+        if export_to_movies(&src, &name) {
             let _ = std::fs::remove_file(&path);
             return Ok(format!("Movies/vindex/{name}"));
         }
@@ -545,58 +671,106 @@ async fn download(
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Listet die exportierten Downloads (Movies/vindex) als JSON-Array `[{name, uri}]`
-/// (`DownloadExport.listJson` über MediaStore). Für den Bibliothek-Tab.
+/// Listet die exportierten Downloads als JSON-Array `[{name, uri}]`. Quelle je nach
+/// Ziel: eigener SAF-Ordner (`SafStore.listJson`) oder öffentlich (`DownloadExport.listJson`,
+/// MediaStore Movies/vindex). Für den Bibliothek-Tab.
 #[tauri::command]
 fn downloads() -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
-        use jni::objects::{JClass, JObject, JString, JValue};
-        use jni::signature::RuntimeMethodSignature;
-        use jni::sys::jobject;
-        let ctx = ndk_context::android_context();
-        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) };
-        let raw_ctx = ctx.context();
-        let res: Result<String, jni::errors::Error> = vm.attach_current_thread(|env| {
-            let context = unsafe { JObject::from_raw(env, raw_ctx.cast()) };
-            let gcl = RuntimeMethodSignature::from_str("()Ljava/lang/ClassLoader;")?;
-            let loader = env
-                .call_method(
-                    &context,
-                    jni::jni_str!("getClassLoader"),
-                    gcl.method_signature(),
-                    &[],
-                )?
-                .l()?;
-            let cname: JObject = env.new_string("to.vindex.mobile.DownloadExport")?.into();
-            let lc = RuntimeMethodSignature::from_str("(Ljava/lang/String;)Ljava/lang/Class;")?;
-            let class_obj = env
-                .call_method(
-                    &loader,
-                    jni::jni_str!("loadClass"),
-                    lc.method_signature(),
-                    &[JValue::Object(&cname)],
-                )?
-                .l()?;
-            let class = unsafe { JClass::from_raw(env, class_obj.as_raw() as jobject) };
-            let sig =
-                RuntimeMethodSignature::from_str("(Landroid/content/Context;)Ljava/lang/String;")?;
-            let ret = env.call_static_method(
-                &class,
-                jni::jni_str!("listJson"),
-                sig.method_signature(),
-                &[JValue::Object(&context)],
-            )?;
-            let obj = ret.l()?;
-            let jstr = unsafe { JString::from_raw(env, obj.as_raw() as jobject) };
-            let s: String = env.get_string(&jstr).map(Into::into).unwrap_or_default();
-            Ok(s)
-        });
-        return res.map_err(|e| format!("Bibliothek: {e:?}"));
+        let class = if saf_tree_set() {
+            "to.vindex.mobile.SafStore"
+        } else {
+            "to.vindex.mobile.DownloadExport"
+        };
+        return Ok(
+            match call_app_static(
+                class,
+                true,
+                "listJson",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[],
+                AppRet::Str,
+            ) {
+                AppOut::Str(ref s) if !s.is_empty() => s.clone(),
+                _ => "[]".into(),
+            },
+        );
     }
     #[cfg(not(target_os = "android"))]
     {
         Ok("[]".into())
+    }
+}
+
+/// Öffnet den SAF-Ordnerpicker (ACTION_OPEN_DOCUMENT_TREE) für einen eigenen
+/// Download-Zielordner. Die Auswahl wird mit persistierter Erlaubnis gemerkt; das
+/// Ergebnis danach über `saf_status` abfragen (der Picker ist asynchron).
+#[tauri::command]
+fn saf_pick() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        // MainActivity.pickTree() ist statisch und braucht keinen Context.
+        let _ = call_app_static(
+            "to.vindex.mobile.MainActivity",
+            false,
+            "pickTree",
+            "()V",
+            &[],
+            AppRet::Void,
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Err("nur auf Android".into())
+    }
+}
+
+/// Lesbarer Name des gewählten SAF-Zielordners ("" = öffentlich/kein eigener Ordner).
+#[tauri::command]
+fn saf_status() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        Ok(
+            match call_app_static(
+                "to.vindex.mobile.SafStore",
+                true,
+                "label",
+                "(Landroid/content/Context;)Ljava/lang/String;",
+                &[],
+                AppRet::Str,
+            ) {
+                AppOut::Str(s) => s,
+                _ => String::new(),
+            },
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(String::new())
+    }
+}
+
+/// Vergisst den SAF-Zielordner und gibt die persistierte Erlaubnis frei → zurück zum
+/// öffentlichen Export (Movies/vindex).
+#[tauri::command]
+fn saf_clear() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = call_app_static(
+            "to.vindex.mobile.SafStore",
+            true,
+            "clear",
+            "(Landroid/content/Context;)V",
+            &[],
+            AppRet::Void,
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(())
     }
 }
 
@@ -614,12 +788,16 @@ fn play(
     // eigenen Resolver kommen): fail-closed parsen und die NORMALISIERTE URL
     // weiterreichen, damit Android-`Uri`/Media3 sie nicht anders deuten als hier
     // geprüft. http(s), kein userinfo, kein interner Host/IP, keine Steuerzeichen.
-    // Streams: http(s), fail-closed validiert + normalisiert. Lokale Downloads: nur
-    // eine MediaStore-Video-URI strikt der Form content://media/<vol>/video/media/<id>
-    // (kein anderer Provider/Pfad/Schema), keine URL-Normalisierung.
-    let url = if url.starts_with("content://media/") {
-        let ok = url.len() <= 2048 && !url.chars().any(|c| c.is_control()) && {
-            let rest = &url["content://media/".len()..];
+    // Streams: http(s), fail-closed validiert + normalisiert. Lokale Downloads (content://):
+    // Länge/Steuerzeichen immer geprüft; erlaubt ist NUR entweder eine MediaStore-Video-URI
+    // strikt der Form content://media/<vol>/video/media/<id>, ODER — bei eigenem SAF-Ordner —
+    // eine URI, die der Android-Guard `SafStore.isUnderTree` als Kind des persistierten Baums
+    // bestätigt. Keine URL-Normalisierung.
+    let url = if url.starts_with("content://") {
+        if url.len() > 2048 || url.chars().any(|c| c.is_control()) {
+            return Err("ungültige content-URI".into());
+        }
+        let media_ok = if let Some(rest) = url.strip_prefix("content://media/") {
             let mut p = rest.split('/');
             let vol = p.next().unwrap_or("");
             let a = p.next().unwrap_or("");
@@ -632,8 +810,25 @@ fn play(
                 && !id.is_empty()
                 && id.chars().all(|c| c.is_ascii_digit())
                 && p.next().is_none()
+        } else {
+            false
         };
-        if !ok {
+        #[cfg(target_os = "android")]
+        let saf_ok = !media_ok
+            && matches!(
+                call_app_static(
+                    "to.vindex.mobile.SafStore",
+                    true,
+                    "isUnderTree",
+                    "(Landroid/content/Context;Ljava/lang/String;)Z",
+                    &[&url],
+                    AppRet::Bool,
+                ),
+                AppOut::Bool(true)
+            );
+        #[cfg(not(target_os = "android"))]
+        let saf_ok = false;
+        if !(media_ok || saf_ok) {
             return Err("ungültige content-URI".into());
         }
         url
@@ -996,7 +1191,7 @@ pub fn run() {
         .manage(backend)
         .invoke_handler(tauri::generate_handler![
             core_probe, catalog, search, seasons, episodes, title_meta, cover, resolve, aniskip,
-            play, download, downloads
+            play, download, downloads, saf_pick, saf_status, saf_clear
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Start der Tauri-App");

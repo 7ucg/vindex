@@ -312,4 +312,51 @@ navBtns.forEach((b) =>
 );
 qEl.addEventListener("change", () => doSearch(qEl.value));
 
+// ---- Einstellungen (Download-Ziel / SAF-Ordner) ------------------------------
+const settingsEl = document.getElementById("settings");
+const safValEl = document.getElementById("safval");
+const safClearBtn = document.getElementById("safclear");
+
+// SAF-Status holen und anzeigen: "" = öffentlich, sonst der Ordnername.
+async function refreshSaf() {
+  try {
+    const name = (await invoke("saf_status")) || "";
+    if (name) {
+      safValEl.textContent = name + " (privat)";
+      safClearBtn.hidden = false;
+    } else {
+      safValEl.textContent = "Movies/vindex (öffentlich)";
+      safClearBtn.hidden = true;
+    }
+  } catch (_) {
+    /* Nicht-Android o. ä. — Standardanzeige lassen */
+  }
+}
+
+document.getElementById("gear").addEventListener("click", () => {
+  settingsEl.hidden = false;
+  refreshSaf();
+});
+document.getElementById("sback").addEventListener("click", () => {
+  settingsEl.hidden = true;
+});
+document.getElementById("safpick").addEventListener("click", async () => {
+  try {
+    await invoke("saf_pick");
+  } catch (e) {
+    safValEl.textContent = "Fehler: " + e;
+  }
+  // Der Picker ist eine eigene Activity; nach Rückkehr neu abfragen.
+});
+safClearBtn.addEventListener("click", async () => {
+  try {
+    await invoke("saf_clear");
+  } catch (_) {}
+  refreshSaf();
+});
+// Kommt der Nutzer aus dem Ordnerpicker zurück, Status aktualisieren.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !settingsEl.hidden) refreshSaf();
+});
+
 loadCatalog("aniworld");
