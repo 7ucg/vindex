@@ -198,6 +198,22 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
     apply_proxy(b)?.build()
 }
 
+/// Client für große Downloads (z. B. Index-Snapshots): schlichter 1.1.1.1-Resolver +
+/// gzip wie [`client`], aber großzügiger Gesamt-Timeout. Der 20-s-Deckel des Standard-
+/// Clients bricht einen 72-MB-Snapshot auf langsamer (mobiler) Leitung mitten im Body ab
+/// → reqwest meldet „error decoding response body". Connect-Timeout bleibt knapp, der
+/// 10-min-Gesamtdeckel verhindert echte Hänger, ohne legitime Downloads zu kappen.
+pub fn download_client() -> reqwest::Result<reqwest::Client> {
+    let b = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .gzip(true)
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(600))
+        .redirect(safe_redirect_policy())
+        .dns_resolver(std::sync::Arc::new(GuardedResolver));
+    apply_proxy(b)?.build()
+}
+
 /// Kurzlebiger Client mit eigenem, frischem Cookie-Jar — nur für Flows, die
 /// Session-/CSRF-Cookies über mehrere Requests brauchen (filmo.to: Film-GET setzt
 /// die Laravel-Session, der `/n`-POST braucht sie). Bewusst **nicht** auf den
