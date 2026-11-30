@@ -897,6 +897,30 @@ fn is_metered() -> bool {
     }
 }
 
+/// Ist der Akku niedrig (<20 %) UND nicht am Strom? Fürs optionale Pausieren der
+/// Download-Queue. Bei Unklarheit `false` (nicht grundlos blockieren).
+#[tauri::command]
+fn battery_low() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        matches!(
+            call_app_static(
+                "to.vindex.mobile.BatteryGate",
+                true,
+                "lowAndUnplugged",
+                "(Landroid/content/Context;)Z",
+                &[],
+                AppRet::Bool,
+            ),
+            AppOut::Bool(true)
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        false
+    }
+}
+
 /// Netzwerk-/Datenschutz-Status für die Einstellungen. Nicht hartkodiert, sondern aus
 /// dem Kern: DNS ist fest 1.1.1.1 (umgeht ISP-Portal-Sperren, kein System-DNS-Leak),
 /// `impersonate` = TLS-Impersonate-Stufe, `stage3` = System-WebView-Stufe gecacht/bereit.
@@ -1527,6 +1551,7 @@ pub fn run() {
             resume_list,
             net_status,
             is_metered,
+            battery_low,
             index_status,
             index_update
         ])

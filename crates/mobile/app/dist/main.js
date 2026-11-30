@@ -604,6 +604,23 @@ async function runQueue() {
         continue;
       }
     }
+    // Akku-Pause: bei <20% ohne Netzteil überspringen.
+    if (batterySave()) {
+      let low = false;
+      try {
+        low = await invoke("battery_low");
+      } catch (_) {
+        low = false;
+      }
+      if (low) {
+        btn.classList.remove("on");
+        btn.textContent = "Akku";
+        setTimeout(() => {
+          if (btn.textContent === "Akku") btn.textContent = "⬇";
+        }, 4000);
+        continue;
+      }
+    }
     dlButton = btn;
     btn.classList.add("on");
     btn.textContent = "…";
@@ -989,9 +1006,31 @@ wifiBtn.addEventListener("click", () => {
   refreshWifiOnly();
 });
 
+// „Nicht bei niedrigem Akku laden": pausiert Downloads bei <20% ohne Netzteil.
+function batterySave() {
+  try {
+    return localStorage.getItem("vindex:batterysave") === "1";
+  } catch {
+    return false;
+  }
+}
+const batBtn = document.getElementById("batterysave");
+function refreshBatterySave() {
+  batBtn.textContent = "Nicht bei <20% Akku: " + (batterySave() ? "an" : "aus");
+}
+batBtn.addEventListener("click", () => {
+  try {
+    localStorage.setItem("vindex:batterysave", batterySave() ? "0" : "1");
+  } catch {
+    /* egal */
+  }
+  refreshBatterySave();
+});
+
 // Netzwerk-/Datenschutz-Status (aus dem Kern, nicht hardkodiert).
 async function refreshNet() {
   refreshWifiOnly();
+  refreshBatterySave();
   const dns = document.getElementById("netdns");
   const imp = document.getElementById("netimp");
   const st3 = document.getElementById("netstage3");
