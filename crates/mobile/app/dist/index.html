@@ -52,6 +52,12 @@
       #ptr { position: fixed; left: 0; right: 0; top: calc(var(--safe-top) + 4px); z-index: 9;
         text-align: center; font-size: 12.5px; font-weight: 600; color: var(--muted);
         pointer-events: none; transform: translateY(-40px); }
+      /* A–Z-Sprungleiste rechts (nur bei alphabetischer Sortierung großer Grids). */
+      #azrail { position: fixed; right: 1px; top: 50%; transform: translateY(-50%); z-index: 8;
+        display: flex; flex-direction: column; align-items: center; }
+      #azrail button { border: 0; background: none; color: var(--muted); font-weight: 700;
+        font-size: 9.5px; line-height: 1.08; padding: 0 3px; }
+      #azrail button:active { color: var(--accent); }
       #status { color: var(--muted); padding: 24px 8px; text-align: center; }
       .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--mincol, 120px), 1fr)); gap: 10px; }
       /* Virtualisiertes Grid: Außencontainer ist nur ein Höhen-Platzhalter, das sichtbare
@@ -210,6 +216,7 @@
       </div>
     </header>
     <div id="ptr" hidden>Ziehen zum Aktualisieren</div>
+    <div id="azrail" hidden></div>
     <main>
       <div id="status">Lade …</div>
       <div id="grid" class="grid" hidden></div>

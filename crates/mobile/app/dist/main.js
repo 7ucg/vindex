@@ -357,6 +357,40 @@ function renderWindow() {
   vwinEl.style.top = pad + "px";
 }
 
+// ---- A–Z-Sprungleiste --------------------------------------------------------
+const AZ_LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")];
+const azrailEl = document.getElementById("azrail");
+function initialOf(title) {
+  const ch = (title || "").trim().charAt(0).toUpperCase();
+  return ch >= "A" && ch <= "Z" ? ch : "#";
+}
+(function buildRail() {
+  const frag = document.createDocumentFragment();
+  for (const L of AZ_LETTERS) {
+    const b = document.createElement("button");
+    b.textContent = L;
+    b.addEventListener("click", () => scrollToLetter(L));
+    frag.append(b);
+  }
+  azrailEl.replaceChildren(frag);
+})();
+function scrollToLetter(L) {
+  if (!allHits.length || vrowH <= 0) return;
+  const i = allHits.findIndex((h) => initialOf(cleanTitle(h.title)) === L);
+  if (i < 0) return;
+  const row = Math.floor(i / (vcols || 1));
+  window.scrollTo({ top: Math.max(0, Math.round(vgridTop + row * vrowH)), behavior: "auto" });
+}
+// Rail nur bei alphabetisch sortiertem Portal-Grid mit vielen Treffern zeigen.
+function updateRail() {
+  const show =
+    gridEl.classList.contains("virt") &&
+    !filtersEl.hidden &&
+    (fSortEl.value === "az" || fSortEl.value === "za") &&
+    allHits.length > 40;
+  azrailEl.hidden = !show;
+}
+
 function render(hits, label) {
   allHits = hits || [];
   curLabel = label;
@@ -369,6 +403,7 @@ function render(hits, label) {
   gridEl.replaceChildren();
   if (!allHits.length) {
     setStatus("Keine Treffer.");
+    azrailEl.hidden = true;
     return;
   }
   setStatus("");
@@ -376,6 +411,7 @@ function render(hits, label) {
   measureV();
   setGridHeight();
   renderWindow();
+  updateRail();
 }
 
 // Beim Scrollen/Resizen nur das Fenster neu berechnen (rAF-gedrosselt).
@@ -420,6 +456,7 @@ async function doSearch(kw) {
   if (!kw.trim()) return loadCatalog(portal);
   // Suche überschreibt die Filter (eigener Pfad, portalübergreifend) → Leiste ausblenden.
   filtersEl.hidden = true;
+  azrailEl.hidden = true;
   setStatus("Suche …");
   try {
     render(await invoke("search", { keyword: kw.trim() }), "Suche");
@@ -783,6 +820,7 @@ async function loadHome(btn) {
   navBtns.forEach((b) => b.classList.toggle("on", b === btn));
   qEl.value = "";
   filtersEl.hidden = true;
+  azrailEl.hidden = true;
   allHits = [];
   curRows = [];
   gridEl.classList.add("grid");
@@ -952,6 +990,7 @@ async function loadLibrary(btn) {
   navBtns.forEach((b) => b.classList.toggle("on", b === btn));
   qEl.value = "";
   filtersEl.hidden = true;
+  azrailEl.hidden = true;
   setStatus("Lade Bibliothek …");
   try {
     const items = JSON.parse((await invoke("downloads")) || "[]");
