@@ -114,7 +114,17 @@ const I18N = {
     "backup.import": "Importieren",
     "backup.fileexport": "In Datei exportieren",
     "backup.fileimport": "Aus Datei importieren",
-    "backup.saved": "Gespeichert: {name}",
+    "backup.saved": "Gespeichert ✓",
+    "set.update": "App-Update",
+    "set.update.p": "Prüft die neueste Veröffentlichung auf eine neuere Version. Die Installation läuft per Sideload (Download im Browser).",
+    "update.check": "Nach Update suchen",
+    "update.checking": "Suche …",
+    "update.current": "Aktuell (v{v})",
+    "update.available": "v{latest} verfügbar (du: v{current})",
+    "update.noapk": "v{latest} da, aber keine Android-Datei",
+    "update.download": "Herunterladen",
+    "update.releases": "Zu den Releases",
+    "update.failed": "Prüfung fehlgeschlagen",
     // Toggles (Label-Teil; „: an/aus" hängt refresh dran)
     "tgl.wifionly": "Nur über WLAN laden",
     "tgl.batterysave": "Nicht bei <20% Akku",
@@ -312,7 +322,17 @@ const I18N = {
     "backup.import": "Import",
     "backup.fileexport": "Export to file",
     "backup.fileimport": "Import from file",
-    "backup.saved": "Saved: {name}",
+    "backup.saved": "Saved ✓",
+    "set.update": "App update",
+    "set.update.p": "Checks the latest release for a newer version. Installation is via sideload (download in the browser).",
+    "update.check": "Check for update",
+    "update.checking": "Checking …",
+    "update.current": "Up to date (v{v})",
+    "update.available": "v{latest} available (you: v{current})",
+    "update.noapk": "v{latest} out, but no Android file",
+    "update.download": "Download",
+    "update.releases": "Open releases",
+    "update.failed": "Check failed",
     "tgl.wifionly": "Download over Wi-Fi only",
     "tgl.batterysave": "Not below 20% battery",
     "tgl.parallel": "Concurrent downloads",
@@ -2740,23 +2760,27 @@ document.getElementById("bkimport").addEventListener("click", () => {
     btn.textContent = t("backup.import");
   }, 2500);
 });
-// In Datei exportieren (Download/vindex, ohne Picker).
+// In Datei exportieren: öffnet den „Dokument erstellen"-Picker (Ziel wählt der Nutzer).
 const bkFileExport = document.getElementById("bkfileexport");
 if (bkFileExport) {
-  bkFileExport.addEventListener("click", async () => {
+  bkFileExport.addEventListener("click", () => {
     try {
-      const name = await invoke("backup_export_file", { json: buildBackupJson() });
-      bkFileExport.textContent = name ? t("backup.saved", { name }) : t("backup.badjson");
+      invoke("backup_export", { json: buildBackupJson() });
     } catch (_) {
-      bkFileExport.textContent = t("backup.badjson");
+      /* egal */
     }
-    setTimeout(() => {
-      bkFileExport.textContent = t("backup.fileexport");
-    }, 3000);
   });
 }
-// Aus Datei importieren: öffnet den Picker; das native MainActivity injiziert den Inhalt
-// nach der Auswahl über window.__vindexBackupImport.
+// Vom nativen „Dokument erstellen"-Picker nach erfolgreichem Schreiben aufgerufen (festes Signal).
+window.__vindexBackupSaved = () => {
+  if (!bkFileExport) return;
+  bkFileExport.textContent = t("backup.saved");
+  setTimeout(() => {
+    bkFileExport.textContent = t("backup.fileexport");
+  }, 2500);
+};
+// Aus Datei importieren: öffnet den Picker. Der Inhalt wird NICHT ins JS injiziert, sondern
+// nativ zwischengespeichert; das feste Signal __vindexBackupPending holt ihn out-of-band.
 const bkFileImport = document.getElementById("bkfileimport");
 if (bkFileImport) {
   bkFileImport.addEventListener("click", () => {
@@ -2767,11 +2791,12 @@ if (bkFileImport) {
     }
   });
 }
-// Vom nativen Datei-Picker aufgerufen (MainActivity.importBackup → evaluateJavascript).
-window.__vindexBackupImport = (jsonStr) => {
+window.__vindexBackupPending = async () => {
   const btn = document.getElementById("bkfileimport") || document.getElementById("bkimport");
   try {
-    const n = applyBackup(jsonStr);
+    const j = await invoke("backup_take_pending");
+    if (!j) return;
+    const n = applyBackup(j);
     if (btn) btn.textContent = t("backup.imported", { n });
     refreshNet();
   } catch (_) {
@@ -2783,6 +2808,56 @@ window.__vindexBackupImport = (jsonStr) => {
     }, 2500);
   }
 };
+
+// App-Update: neueste GitHub-Release prüfen. Installation per Sideload (Browser-Download),
+// kein In-App-Installer (keine REQUEST_INSTALL_PACKAGES-Berechtigung).
+const updCheck = document.getElementById("updcheck");
+const updDl = document.getElementById("upddl");
+const updState = document.getElementById("updstate");
+let updUrl = "";
+if (updCheck) {
+  updCheck.addEventListener("click", async () => {
+    updCheck.disabled = true;
+    const prev = updCheck.textContent;
+    updCheck.textContent = t("update.checking");
+    updUrl = "";
+    if (updDl) updDl.hidden = true;
+    try {
+      const r = await invoke("check_app_update");
+      if (r.newer && r.has_apk) {
+        updState.textContent = t("update.available", { latest: r.latest, current: r.current });
+        updUrl = r.url;
+        if (updDl) {
+          updDl.hidden = false;
+          updDl.textContent = t("update.download");
+        }
+      } else if (r.newer) {
+        updState.textContent = t("update.noapk", { latest: r.latest });
+        updUrl = r.url;
+        if (updDl) {
+          updDl.hidden = false;
+          updDl.textContent = t("update.releases");
+        }
+      } else {
+        updState.textContent = t("update.current", { v: r.current });
+      }
+    } catch (_) {
+      updState.textContent = t("update.failed");
+    }
+    updCheck.disabled = false;
+    updCheck.textContent = prev;
+  });
+}
+if (updDl) {
+  updDl.addEventListener("click", () => {
+    if (!updUrl) return;
+    try {
+      invoke("open_url", { url: updUrl });
+    } catch (_) {
+      /* egal */
+    }
+  });
+}
 
 // Abos: manuell nach neuen Folgen suchen (On-Demand, index-basiert, mit Notification).
 document.getElementById("subcheck").addEventListener("click", async () => {

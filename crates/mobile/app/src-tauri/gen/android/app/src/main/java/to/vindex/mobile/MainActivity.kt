@@ -11,7 +11,6 @@ import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   // Für die App-Sperre: true, sobald die Activity wirklich gestoppt wurde (App im Hintergrund
@@ -50,21 +49,61 @@ class MainActivity : TauriActivity() {
       if (uri != null) SafStore.persist(this, uri)
     }
 
-  // Datei-Import einer JSON-Sicherung: Inhalt lesen und direkt ins Frontend injizieren.
+  // Zwischenspeicher für den Sicherungs-Datenfluss über die asynchronen Picker. Der Import-Inhalt
+  // wird NICHT per evaluateJavascript injiziert (JS-Injection in den privilegierten WebView),
+  // sondern hier gehalten und vom Frontend out-of-band über backup_take_pending abgeholt.
+  private var pendingImport: String? = null
+  private var pendingExport: String? = null
+
+  // Datei-Import einer JSON-Sicherung: Inhalt lesen, zwischenspeichern, Frontend NUR mit einem
+  // festen, vertrauenswürdigen Signal benachrichtigen (kein Datei-Inhalt im JS).
   private val openBackup =
     registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) importBackup(uri)
     }
 
-  // Liest die gewählte JSON-Datei (max. 1 MB) und übergibt sie an das Frontend. Die Validierung
-  // (nur Whitelist-Keys, reine Strings) macht window.__vindexBackupImport selbst.
+  // „Dokument erstellen": schreibt die zwischengespeicherte Sicherung an das vom Nutzer gewählte
+  // (nicht weltlesbare) Ziel; meldet Erfolg per festem Signal.
+  private val createBackup =
+    registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+      if (uri != null) writeBackup(uri)
+    }
+
   private fun importBackup(uri: Uri) {
     try {
       val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
       if (bytes.size > 1_000_000) return
-      val content = String(bytes, Charsets.UTF_8)
-      val js = "window.__vindexBackupImport && window.__vindexBackupImport(${JSONObject.quote(content)})"
-      findWebView(window.decorView)?.evaluateJavascript(js, null)
+      pendingImport = String(bytes, Charsets.UTF_8)
+      // Fester, vom Dateiinhalt unabhängiger Aufruf — keine Injektionsfläche.
+      findWebView(window.decorView)?.evaluateJavascript(
+        "window.__vindexBackupPending && window.__vindexBackupPending()",
+        null,
+      )
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun writeBackup(uri: Uri) {
+    val data = pendingExport ?: return
+    pendingExport = null
+    try {
+      contentResolver.openOutputStream(uri)?.use { it.write(data.toByteArray(Charsets.UTF_8)) }
+      findWebView(window.decorView)?.evaluateJavascript(
+        "window.__vindexBackupSaved && window.__vindexBackupSaved()",
+        null,
+      )
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun openUrlInternal(url: String) {
+    // Nur eigene https-Release-URLs (die Validierung macht auch der Rust-Command).
+    if (!url.startsWith("https://github.com/7ucg/vindex/")) return
+    try {
+      startActivity(
+        android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+          .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+      )
     } catch (_: Throwable) {
     }
   }
@@ -137,13 +176,54 @@ class MainActivity : TauriActivity() {
       }
     }
 
-    // Vom Rust-Kern (JNI) aufgerufen: öffnet den Datei-Picker für eine JSON-Sicherung.
+    // Vom Rust-Kern (JNI) aufgerufen: öffnet den Datei-Picker (Import) für eine JSON-Sicherung.
     @JvmStatic
     fun pickBackup() {
       val a = current ?: return
       a.runOnUiThread {
         try {
           a.openBackup.launch(arrayOf("application/json", "text/plain", "*/*"))
+        } catch (_: Throwable) {
+        }
+      }
+    }
+
+    // Vom Rust-Kern (JNI) aufgerufen: stasht die zu exportierende Sicherung und öffnet den
+    // „Dokument erstellen"-Picker, damit der Nutzer das Ziel wählt (nicht weltlesbar).
+    @JvmStatic
+    fun pickBackupExport(json: String) {
+      val a = current ?: return
+      a.runOnUiThread {
+        try {
+          a.pendingExport = json
+          a.createBackup.launch("vindex-backup.json")
+        } catch (_: Throwable) {
+          a.pendingExport = null
+        }
+      }
+    }
+
+    // Vom Rust-Kern (JNI) aufgerufen: holt (und löscht) den zuletzt importierten Sicherungs-Inhalt.
+    @JvmStatic
+    fun takePendingImport(): String {
+      val a = current ?: return ""
+      val s = a.pendingImport ?: ""
+      a.pendingImport = null
+      return s
+    }
+
+    // Vom Rust-Kern (JNI) aufgerufen: öffnet eine (auf das eigene Repo beschränkte) Release-URL.
+    @JvmStatic
+    fun openUrl(ctx: android.content.Context, url: String) {
+      val a = current
+      if (a != null) {
+        a.runOnUiThread { a.openUrlInternal(url) }
+      } else if (url.startsWith("https://github.com/7ucg/vindex/")) {
+        try {
+          ctx.startActivity(
+            android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+              .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+          )
         } catch (_: Throwable) {
         }
       }

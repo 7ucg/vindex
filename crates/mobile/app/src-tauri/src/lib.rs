@@ -1284,25 +1284,22 @@ fn saf_clear() -> Result<(), String> {
     }
 }
 
-/// Schreibt die Sicherung (JSON) als Datei nach `Download/vindex` (MediaStore, ohne Picker)
-/// und gibt den Dateinamen zurück (leer bei Fehler). Android-only.
+/// Öffnet den „Dokument erstellen"-Picker (ACTION_CREATE_DOCUMENT) und schreibt die übergebene
+/// Sicherung (JSON) an das vom Nutzer gewählte Ziel — nicht in einen weltlesbaren Ordner. Der
+/// Erfolg wird asynchron per fixem `window.__vindexBackupSaved()`-Signal gemeldet. Android-only.
 #[tauri::command]
-fn backup_export_file(json: String) -> Result<String, String> {
+fn backup_export(json: String) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
-        Ok(
-            match call_app_static(
-                "to.vindex.mobile.BackupStore",
-                true,
-                "exportJson",
-                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
-                &[&json],
-                AppRet::Str,
-            ) {
-                AppOut::Str(s) => s,
-                _ => String::new(),
-            },
-        )
+        let _ = call_app_static(
+            "to.vindex.mobile.MainActivity",
+            false,
+            "pickBackupExport",
+            "(Ljava/lang/String;)V",
+            &[&json],
+            AppRet::Void,
+        );
+        Ok(())
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -1311,9 +1308,10 @@ fn backup_export_file(json: String) -> Result<String, String> {
     }
 }
 
-/// Öffnet den Datei-Picker (ACTION_OPEN_DOCUMENT) für eine JSON-Sicherung. Der Inhalt wird
-/// nach der Auswahl direkt per evaluateJavascript an `window.__vindexBackupImport(json)`
-/// übergeben (asynchron, kein Rückgabewert hier). Android-only.
+/// Öffnet den Datei-Picker (ACTION_OPEN_DOCUMENT) für eine JSON-Sicherung. Der Inhalt wird NICHT
+/// per evaluateJavascript injiziert (JS-Injection-Risiko), sondern nativ zwischengespeichert; das
+/// Frontend wird per fixem `window.__vindexBackupPending()`-Signal benachrichtigt und holt den
+/// Inhalt out-of-band über `backup_take_pending`. Android-only.
 #[tauri::command]
 fn backup_pick() -> Result<(), String> {
     #[cfg(target_os = "android")]
@@ -1331,6 +1329,32 @@ fn backup_pick() -> Result<(), String> {
     #[cfg(not(target_os = "android"))]
     {
         Err("nur auf Android".into())
+    }
+}
+
+/// Holt (und löscht) die zuletzt per Datei-Picker gewählte Sicherung (JSON). "" = keine.
+/// Out-of-band-Weg statt evaluateJavascript-Injektion.
+#[tauri::command]
+fn backup_take_pending() -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        Ok(
+            match call_app_static(
+                "to.vindex.mobile.MainActivity",
+                false,
+                "takePendingImport",
+                "()Ljava/lang/String;",
+                &[],
+                AppRet::Str,
+            ) {
+                AppOut::Str(s) => s,
+                _ => String::new(),
+            },
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok(String::new())
     }
 }
 
@@ -1908,6 +1932,130 @@ pub extern "system" fn Java_to_vindex_mobile_Stage3WebView_nativeStage3Result<'c
 /// Rollierende Index-Daten-Release (täglicher CI-Crawl) — dieselbe wie beim Desktop.
 const INDEX_RELEASE_BASE: &str = "https://github.com/7ucg/vindex/releases/download/index";
 
+/// Vergleicht zwei Punkt-getrennte Versionen numerisch: `a > b`?
+fn version_gt(a: &str, b: &str) -> bool {
+    let pa: Vec<u32> = a.split('.').filter_map(|x| x.trim().parse().ok()).collect();
+    let pb: Vec<u32> = b.split('.').filter_map(|x| x.trim().parse().ok()).collect();
+    for i in 0..pa.len().max(pb.len()) {
+        let x = pa.get(i).copied().unwrap_or(0);
+        let y = pb.get(i).copied().unwrap_or(0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// Ergebnis der App-Update-Prüfung gegen die GitHub-Releases.
+#[derive(Serialize)]
+struct AppUpdate {
+    current: String,
+    latest: String,
+    has_apk: bool,
+    url: String,
+    newer: bool,
+}
+
+/// Prüft die neueste GitHub-Release auf eine neuere App-Version mit Android-APK-Asset.
+/// Sideload bleibt primär: die eigentliche Installation läuft über den Browser/Download
+/// (`open_url`), nicht über einen In-App-Installer (keine REQUEST_INSTALL_PACKAGES-Berechtigung).
+#[tauri::command]
+async fn check_app_update() -> Result<AppUpdate, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = vindex_desktop::core::http::download_client().map_err(|e| e.to_string())?;
+    let body = client
+        .get("https://api.github.com/repos/7ucg/vindex/releases/latest")
+        .header("User-Agent", "vindex-mobile")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let latest = v
+        .get("tag_name")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .trim_start_matches('v')
+        .to_string();
+    let html_url = v
+        .get("html_url")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .to_string();
+    // Android-APK-Asset suchen (arm64/aarch64 bevorzugt, dann universal, dann irgendein .apk).
+    let pick = |want: &str| -> Option<String> {
+        v.get("assets")
+            .and_then(|a| a.as_array())
+            .and_then(|assets| {
+                assets.iter().find_map(|a| {
+                    let name = a
+                        .get("name")
+                        .and_then(|n| n.as_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    let url = a
+                        .get("browser_download_url")
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("");
+                    let matches =
+                        name.ends_with(".apk") && (want.is_empty() || name.contains(want));
+                    if matches && url.starts_with("https://github.com/7ucg/vindex/") {
+                        Some(url.to_string())
+                    } else {
+                        None
+                    }
+                })
+            })
+    };
+    let apk = pick("arm64")
+        .or_else(|| pick("aarch64"))
+        .or_else(|| pick("universal"))
+        .or_else(|| pick(""));
+    let has_apk = apk.is_some();
+    let url = apk.unwrap_or(html_url);
+    let newer = version_gt(&latest, &current);
+    Ok(AppUpdate {
+        current,
+        latest,
+        has_apk,
+        url,
+        newer,
+    })
+}
+
+/// Öffnet eine (auf das eigene Repo beschränkte) Release-URL im Browser. Fürs Sideload-Update.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/7ucg/vindex/")
+        || url.len() > 2048
+        || url.contains(|c: char| c.is_control())
+    {
+        return Err("nur eigene Release-URLs".into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = call_app_static(
+            "to.vindex.mobile.MainActivity",
+            true,
+            "openUrl",
+            "(Landroid/content/Context;Ljava/lang/String;)V",
+            &[&url],
+            AppRet::Void,
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = url;
+        Err("nur auf Android".into())
+    }
+}
+
 /// Status des lokalen Index: Titelzahlen je Portal, `ready` = mindestens eins befüllt.
 #[derive(Serialize)]
 struct IndexStatus {
@@ -2105,8 +2253,11 @@ pub fn run() {
             saf_pick,
             saf_status,
             saf_clear,
-            backup_export_file,
+            backup_export,
             backup_pick,
+            backup_take_pending,
+            check_app_update,
+            open_url,
             playback_ended,
             take_pending_play,
             episode_hosters,
