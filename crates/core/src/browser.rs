@@ -588,9 +588,12 @@ async fn resolve_safe(host: &str) -> Option<IpAddr> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return (!crate::http::is_forbidden_ip(ip)).then_some(ip);
     }
-    let resolver = crate::http::upstream_resolver();
-    let lookup = resolver.lookup_ip(host).await.ok()?;
-    lookup.iter().find(|ip| !crate::http::is_forbidden_ip(*ip))
+    // DoH mit IPv4-Präferenz (vgl. `http::resolve_ips`) — so bekommt auch die Stufe-3-WebView
+    // auf Netzen mit kaputtem IPv6 eine erreichbare IP, statt am IPv6-Connect zu hängen.
+    crate::http::resolve_ips(host)
+        .await
+        .into_iter()
+        .find(|ip| !crate::http::is_forbidden_ip(*ip))
 }
 
 #[cfg(test)]

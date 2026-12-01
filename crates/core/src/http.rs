@@ -254,8 +254,35 @@ pub(crate) fn upstream_resolver() -> &'static hickory_resolver::TokioAsyncResolv
         // der plain-53-Pfad failt also jeden frischen Lookup. DoH über TCP/443
         // bleibt unblockbar und hält die 1.1.1.1-Invariante. VINDEX_DNS (plain-IPs)
         // wird hier bewusst ignoriert, weil Custom-IPs kein DoH-Zertifikat hätten.
+        // Mehrere DoH-Anbieter (alle TCP/443, Android-sicher, umgehen ISP-DNS-Sperren):
+        // bricht der Pfad zu einem weg, übernimmt der nächste. Bewusst nur die **IPv4**-IPs
+        // der Resolver: auf Netzen mit kaputtem IPv6 (beobachtet: curl -6 → Fehler, curl -4 →
+        // OK) hing hickory sonst am IPv6-Connect zum DoH-Server bis zum Timeout. Weiter KEIN
+        // System-DNS (kein Leak, keine ISP-Portal-Sperre).
         #[cfg(target_os = "android")]
-        let group = NameServerConfigGroup::cloudflare_https();
+        let group = {
+            use std::net::IpAddr;
+            let p = |s: &str| s.parse::<IpAddr>().unwrap();
+            let mut g = NameServerConfigGroup::from_ips_https(
+                &[p("1.1.1.1"), p("1.0.0.1")],
+                443,
+                "cloudflare-dns.com".to_string(),
+                true,
+            );
+            g.merge(NameServerConfigGroup::from_ips_https(
+                &[p("8.8.8.8"), p("8.8.4.4")],
+                443,
+                "dns.google".to_string(),
+                true,
+            ));
+            g.merge(NameServerConfigGroup::from_ips_https(
+                &[p("9.9.9.9"), p("149.112.112.112")],
+                443,
+                "dns.quad9.net".to_string(),
+                true,
+            ));
+            g
+        };
         #[cfg(not(target_os = "android"))]
         let group = match std::env::var("VINDEX_DNS") {
             Ok(v) => {
@@ -275,7 +302,19 @@ pub(crate) fn upstream_resolver() -> &'static hickory_resolver::TokioAsyncResolv
             Err(_) => NameServerConfigGroup::cloudflare(),
         };
         let config = ResolverConfig::from_parts(None, vec![], group);
-        hickory_resolver::TokioAsyncResolver::tokio(config, ResolverOpts::default())
+        // Schnelles Failover zwischen den DoH-Anbietern: kurzer Per-Versuch-Timeout, damit
+        // ein hängender Anbieter nicht den 20-s-Gesamtdeckel des Clients auffrisst, bevor der
+        // nächste drankommt.
+        let mut opts = ResolverOpts::default();
+        opts.timeout = Duration::from_secs(3);
+        opts.attempts = 1;
+        // Nur A-Records (IPv4) für die Ziele auflösen: die Portale/CDNs sind IPv4, und auf
+        // kaputtem IPv6 würde ein AAAA-Ergebnis reqwest am Connect hängen lassen.
+        #[cfg(target_os = "android")]
+        {
+            opts.ip_strategy = hickory_resolver::config::LookupIpStrategy::Ipv4Only;
+        }
+        hickory_resolver::TokioAsyncResolver::tokio(config, opts)
     })
 }
 
@@ -288,18 +327,34 @@ pub(crate) fn upstream_resolver() -> &'static hickory_resolver::TokioAsyncResolv
 /// den Resolver (reqwest verbindet direkt) — die deckt die Redirect-Policy ab.
 struct GuardedResolver;
 
+/// Löst einen Hostnamen über DoH (1.1.1.1/Google/Quad9 — Privacy, umgeht ISP-DNS-Portal-
+/// Sperren) zu IPs auf und bevorzugt dabei **IPv4**: auf Netzen mit kaputtem IPv6 (hier real
+/// beobachtet: `curl -6` scheitert, `curl -4` ok) würde eine IPv6-Adresse den Connect bis
+/// zum Timeout hängen lassen. Nur wenn es gar keine IPv4 gibt, bleibt IPv6. Der Adressfilter
+/// (`is_forbidden_ip`) greift beim Caller.
+pub(crate) async fn resolve_ips(host: &str) -> Vec<std::net::IpAddr> {
+    let mut v: Vec<std::net::IpAddr> = match upstream_resolver().lookup_ip(host).await {
+        Ok(lookup) => lookup.iter().collect(),
+        Err(_) => Vec::new(),
+    };
+    if v.iter().any(|ip| ip.is_ipv4()) {
+        v.retain(|ip| ip.is_ipv4());
+    }
+    v
+}
+
 impl reqwest::dns::Resolve for GuardedResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         Box::pin(async move {
-            let lookup = upstream_resolver().lookup_ip(name.as_str()).await?;
-            let allowed: Vec<std::net::SocketAddr> = lookup
-                .iter()
+            let allowed: Vec<std::net::SocketAddr> = resolve_ips(name.as_str())
+                .await
+                .into_iter()
                 .filter(|ip| !is_forbidden_ip(*ip))
                 .map(|ip| std::net::SocketAddr::new(ip, 0))
                 .collect();
             if allowed.is_empty() {
                 let err: Box<dyn std::error::Error + Send + Sync> =
-                    "Ziel löst nur auf gesperrte Adressen auf".into();
+                    "Ziel löst nicht auf bzw. nur auf gesperrte Adressen auf".into();
                 return Err(err);
             }
             let iter: reqwest::dns::Addrs = Box::new(allowed.into_iter());
@@ -574,15 +629,15 @@ struct WreqGuardedResolver;
 impl wreq::dns::Resolve for WreqGuardedResolver {
     fn resolve(&self, name: wreq::dns::Name) -> wreq::dns::Resolving {
         Box::pin(async move {
-            let lookup = upstream_resolver().lookup_ip(name.as_str()).await?;
-            let allowed: Vec<std::net::SocketAddr> = lookup
-                .iter()
+            let allowed: Vec<std::net::SocketAddr> = resolve_ips(name.as_str())
+                .await
+                .into_iter()
                 .filter(|ip| !is_forbidden_ip(*ip))
                 .map(|ip| std::net::SocketAddr::new(ip, 0))
                 .collect();
             if allowed.is_empty() {
                 let err: Box<dyn std::error::Error + Send + Sync> =
-                    "Ziel löst nur auf gesperrte Adressen auf".into();
+                    "Ziel löst nicht auf bzw. nur auf gesperrte Adressen auf".into();
                 return Err(err);
             }
             let iter: wreq::dns::Addrs = Box::new(allowed.into_iter());
