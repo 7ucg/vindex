@@ -117,6 +117,9 @@ const I18N = {
     "tgl.batterysave": "Nicht bei <20% Akku",
     "tgl.parallel": "Gleichzeitige Downloads",
     "tgl.dlrate": "Download-Tempo",
+    "tgl.schedule": "Download-Zeitfenster",
+    "gate.schedule": "Zeitplan",
+    "sched.window": "{start}–{end} Uhr",
     "tgl.incognito": "Inkognito",
     "tgl.bgaudio": "Hintergrund-Audio",
     "on": "an",
@@ -308,6 +311,9 @@ const I18N = {
     "tgl.batterysave": "Not below 20% battery",
     "tgl.parallel": "Concurrent downloads",
     "tgl.dlrate": "Download speed",
+    "tgl.schedule": "Download window",
+    "gate.schedule": "Scheduled",
+    "sched.window": "{start}:00–{end}:00",
     "tgl.incognito": "Incognito",
     "tgl.bgaudio": "Background audio",
     "on": "on",
@@ -1265,6 +1271,31 @@ function dlRate() {
   }
 }
 
+// Download-Zeitfenster: "" = aus, sonst "start-end" (ganze Stunden, z. B. "22-6" = 22–06 Uhr,
+// Mitternachts-Überlauf erlaubt). Außerhalb des Fensters hält die Queue und läuft automatisch
+// weiter, sobald das Fenster öffnet.
+const SCHED_STEPS = ["", "0-6", "22-6", "9-17"];
+function schedWin() {
+  try {
+    const v = localStorage.getItem("vindex:sched") || "";
+    const m = v.match(/^(\d{1,2})-(\d{1,2})$/);
+    if (!m) return null;
+    const start = Math.min(23, Math.max(0, parseInt(m[1], 10)));
+    const end = Math.min(24, Math.max(0, parseInt(m[2], 10)));
+    if (start === end) return null;
+    return { start, end };
+  } catch {
+    return null;
+  }
+}
+function inSchedule() {
+  const w = schedWin();
+  if (!w) return true;
+  const h = new Date().getHours();
+  // Normales Fenster (start<end) vs. über Mitternacht (start>end).
+  return w.start < w.end ? h >= w.start && h < w.end : h >= w.start || h < w.end;
+}
+
 function enqueueDownload(e, btn) {
   // Bereits erledigt, in der Queue oder gerade laufend? Nicht doppelt.
   if (
@@ -1280,7 +1311,27 @@ function enqueueDownload(e, btn) {
 }
 
 // Füllt freie Slots bis maxParallel(). Jeder Lauf meldet sich am Ende zurück.
+let schedTimer = null;
 function pumpQueue() {
+  // Zeitfenster-Gate auf Queue-Ebene: außerhalb des Fensters nichts Neues starten,
+  // die Wartenden halten und minütlich prüfen, bis das Fenster öffnet.
+  if (dlQueue.length && !inSchedule()) {
+    for (const it of dlQueue) {
+      it.btn.classList.remove("on");
+      it.btn.textContent = t("gate.schedule");
+    }
+    if (!schedTimer) {
+      schedTimer = setInterval(() => {
+        if (inSchedule()) {
+          clearInterval(schedTimer);
+          schedTimer = null;
+          for (const it of dlQueue) it.btn.textContent = "⬇";
+          pumpQueue();
+        }
+      }, 60000);
+    }
+    return;
+  }
   while (dlRunning < maxParallel() && dlQueue.length) {
     const item = dlQueue.shift();
     dlRunning++;
@@ -2233,6 +2284,26 @@ dlrateBtn.addEventListener("click", () => {
   refreshDlRate();
 });
 
+// „Download-Zeitfenster": aus → 0–6 → 22–6 → 9–17 → aus. Außerhalb hält die Queue (siehe pumpQueue).
+const dlschedBtn = document.getElementById("dlsched");
+function refreshDlSched() {
+  const w = schedWin();
+  dlschedBtn.textContent =
+    t("tgl.schedule") + ": " + (w ? t("sched.window", { start: w.start, end: w.end }) : t("off"));
+}
+dlschedBtn.addEventListener("click", () => {
+  try {
+    const cur = localStorage.getItem("vindex:sched") || "";
+    const idx = SCHED_STEPS.indexOf(cur);
+    const next = SCHED_STEPS[(idx + 1) % SCHED_STEPS.length];
+    localStorage.setItem("vindex:sched", next);
+  } catch {
+    /* egal */
+  }
+  refreshDlSched();
+  pumpQueue(); // Fenster evtl. gerade geöffnet → Wartende sofort nachziehen
+});
+
 // „Inkognito": nichts mitschreiben (Weiterschauen/Verlauf, letzte Suchen, Resume-Position).
 const incogBtn = document.getElementById("incognito");
 function refreshIncognito() {
@@ -2415,6 +2486,7 @@ async function refreshNet() {
   refreshBatterySave();
   refreshPar();
   refreshDlRate();
+  refreshDlSched();
   refreshIncognito();
   refreshLockState();
   refreshQuality();
