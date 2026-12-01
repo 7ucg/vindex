@@ -8,16 +8,21 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Rational
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
@@ -53,6 +58,14 @@ class PlayerActivity : ComponentActivity() {
     // Sleep-Timer: 0 = aus, sonst Minuten bis Pause + Schließen.
     private var sleepMin = 0
     private var sleepRunnable: Runnable? = null
+
+    // Vertikale Wisch-Gesten (links Helligkeit, rechts Lautstärke). Auf Activity-Ebene über
+    // dispatchTouchEvent, weil ein OnTouchListener auf der Media3-PlayerView die Touches nicht
+    // bekommt. gestureActive schluckt die Folge-Events, damit die Controls nicht mitreagieren.
+    private var gestureDetector: GestureDetector? = null
+    private var gestureActive = false
+    private var hudRef: TextView? = null
+    private var hudHide: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -113,6 +126,23 @@ class PlayerActivity : ComponentActivity() {
         slp.setMargins(0, dp(16), dp(12), 0)
         root.addView(sleepBtn, slp)
         sleepBtn.setOnClickListener { cycleSleep(sleepBtn) }
+
+        // Gesten-HUD (mittig): zeigt kurz Helligkeit/Lautstärke beim Wischen.
+        val hud = TextView(this)
+        hud.visibility = View.GONE
+        hud.alpha = 0.9f
+        hud.textSize = 20f
+        hud.setPadding(dp(18), dp(10), dp(18), dp(10))
+        hud.setTextColor(0xFFFFFFFF.toInt())
+        hud.setBackgroundColor(0x99000000.toInt())
+        val hlp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+        )
+        hlp.gravity = Gravity.CENTER
+        root.addView(hud, hlp)
+        hudRef = hud
+        setupGestures()
 
         setContentView(root)
         playerViewRef = playerView
@@ -259,6 +289,77 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    // Touches auf Activity-Ebene abgreifen: der GestureDetector bekommt jedes Event; eine
+    // laufende Vertikal-Geste (gestureActive) wird aus der View-Hierarchie geschluckt, damit
+    // die Controls nicht mitreagieren. Taps laufen normal weiter (Controller ein/aus, Buttons).
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        gestureDetector?.onTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP ||
+            ev.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            if (gestureActive) {
+                gestureActive = false
+                return true
+            }
+        }
+        if (gestureActive) return true
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun setupGestures() {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        gestureDetector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
+                override fun onScroll(
+                    e1: MotionEvent?,
+                    e2: MotionEvent,
+                    distanceX: Float,
+                    distanceY: Float,
+                ): Boolean {
+                    if (e1 == null) return false
+                    if (kotlin.math.abs(distanceY) <= kotlin.math.abs(distanceX)) return false
+                    gestureActive = true
+                    val h = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+                    val w = resources.displayMetrics.widthPixels
+                    // distanceY > 0 = Finger nach oben = heller/lauter.
+                    val frac = distanceY / h
+                    if (e1.x < w / 2f) adjustBrightness(frac) else adjustVolume(frac, audio, maxVol)
+                    return true
+                }
+            },
+        )
+    }
+
+    private fun adjustBrightness(deltaFrac: Float) {
+        val lp = window.attributes
+        val cur = if (lp.screenBrightness in 0f..1f) lp.screenBrightness else 0.5f
+        val next = (cur + deltaFrac).coerceIn(0.01f, 1f)
+        lp.screenBrightness = next
+        window.attributes = lp
+        showHud("☀ ${(next * 100).toInt()}%")
+    }
+
+    private fun adjustVolume(deltaFrac: Float, audio: AudioManager, maxVol: Int) {
+        val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val next = (cur + Math.round(deltaFrac * maxVol)).coerceIn(0, maxVol)
+        if (next != cur) audio.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+        showHud("🔊 ${(next * 100 / maxVol)}%")
+    }
+
+    private fun showHud(text: String) {
+        val hud = hudRef ?: return
+        hud.text = text
+        hud.visibility = View.VISIBLE
+        hudHide?.let { ui.removeCallbacks(it) }
+        val r = Runnable { hud.visibility = View.GONE }
+        hudHide = r
+        ui.postDelayed(r, 700)
+    }
 
     // Verlässt der Nutzer die App während der Wiedergabe (Home/Recents): Bild-in-Bild.
     override fun onUserLeaveHint() {
