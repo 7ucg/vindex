@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -24,19 +25,25 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player as Mp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import java.io.IOException
 import org.json.JSONArray
 
 @OptIn(UnstableApi::class)
@@ -49,6 +56,7 @@ class PlayerActivity : ComponentActivity() {
     private var playerViewRef: PlayerView? = null
     private var skipBtnRef: Button? = null
     private var sleepBtnRef: Button? = null
+    private var subBtnRef: Button? = null
 
     // AniSkip-Intervalle in Millisekunden (start, end, "Intro"/"Outro").
     private data class Skip(val startMs: Long, val endMs: Long, val label: String)
@@ -71,6 +79,16 @@ class PlayerActivity : ComponentActivity() {
     // weiter (Foreground-Service hält den Prozess) statt in onStop zu pausieren.
     private var bgAudio = false
 
+    // Video-URL/-Referer gemerkt, um den MediaItem bei externem Untertitel neu aufzubauen.
+    private var videoUrl: String = ""
+    private var videoReferer: String? = null
+
+    // SAF-Auswahl für externe Untertitel (.srt/.vtt/.ass). Side-loaded in den laufenden Player.
+    private val pickSub =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let { loadSubtitle(it) }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -86,6 +104,8 @@ class PlayerActivity : ComponentActivity() {
         }
         val referer = intent.getStringExtra("referer")
             ?.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it.none { c -> c.isISOControl() } }
+        videoUrl = url
+        videoReferer = referer
         parseSkips(intent.getStringExtra("skips"))
         episodeKey = intent.getStringExtra("key")?.takeIf { it.isNotEmpty() }
 
@@ -132,6 +152,33 @@ class PlayerActivity : ComponentActivity() {
         root.addView(sleepBtn, slp)
         sleepBtn.setOnClickListener { cycleSleep(sleepBtn) }
 
+        // Externe Untertitel laden (.srt/.vtt/.ass) — SAF-Picker, side-loaded in den Player.
+        val subBtn = Button(this)
+        subBtn.text = "＋CC"
+        subBtn.alpha = 0.75f
+        val sublp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+        )
+        sublp.gravity = Gravity.TOP or Gravity.END
+        sublp.setMargins(0, dp(16), dp(96), 0)
+        root.addView(subBtn, sublp)
+        subBtn.setOnClickListener {
+            try {
+                pickSub.launch(
+                    arrayOf(
+                        "application/x-subrip",
+                        "application/octet-stream",
+                        "text/vtt",
+                        "text/plain",
+                        "*/*",
+                    ),
+                )
+            } catch (_: Throwable) {
+            }
+        }
+        subBtnRef = subBtn
+
         // Gesten-HUD (mittig): zeigt kurz Helligkeit/Lautstärke beim Wischen.
         val hud = TextView(this)
         hud.visibility = View.GONE
@@ -160,13 +207,11 @@ class PlayerActivity : ComponentActivity() {
         if (!referer.isNullOrEmpty()) {
             http.setDefaultRequestProperties(mapOf("Referer" to referer))
         }
-        // Schema-genau statt DefaultDataSource (der auch file:/asset:/resource: läse):
-        // lokale Downloads -> nur ContentDataSource, Streams -> nur HTTP.
-        val dataSourceFactory: DataSource.Factory = if (url.startsWith("content://")) {
-            DataSource.Factory { ContentDataSource(this) }
-        } else {
-            http
-        }
+        // Schema-restriktiv: nur http(s) (Streams) und content:// (lokale Downloads + extern
+        // geladene Untertitel) — file:/asset:/resource: bleiben gesperrt. Ein einzelner Factory
+        // reicht jetzt für beide Schemata, damit ein content://-Untertitel neben einem
+        // https-Video im Merging-Source geladen werden kann.
+        val dataSourceFactory = DataSource.Factory { HttpOrContentDataSource(this, http.createDataSource()) }
         val p = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             // Feinere Spul-Schritte als die 5/15-s-Defaults.
@@ -410,8 +455,45 @@ class PlayerActivity : ComponentActivity() {
             playerViewRef?.hideController()
             skipBtnRef?.visibility = Button.GONE
             sleepBtnRef?.visibility = Button.GONE
+            subBtnRef?.visibility = Button.GONE
         } else {
             sleepBtnRef?.visibility = Button.VISIBLE
+            subBtnRef?.visibility = Button.VISIBLE
+        }
+    }
+
+    // Lädt eine extern gewählte Untertitel-Datei (content://) in den laufenden Player, indem
+    // der MediaItem mit einer SubtitleConfiguration neu gebaut wird — Position bleibt erhalten.
+    private fun loadSubtitle(uri: Uri) {
+        val p = player ?: return
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Throwable) {
+        }
+        val sub = MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(guessSubMime(uri))
+            .setLanguage("und")
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        val item = MediaItem.Builder()
+            .setUri(videoUrl)
+            .setSubtitleConfigurations(listOf(sub))
+            .build()
+        // resetPosition = false → an der aktuellen Stelle weiterlaufen.
+        p.setMediaItem(item, false)
+        p.prepare()
+        p.playWhenReady = true
+        subBtnRef?.text = "CC✓"
+    }
+
+    // MIME aus der Dateiendung raten; media3 wählt den passenden Untertitel-Parser.
+    private fun guessSubMime(uri: Uri): String {
+        val n = (uri.lastPathSegment ?: "").lowercase()
+        return when {
+            n.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+            n.endsWith(".ass") || n.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            n.endsWith(".ttml") || n.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP // .srt + Default
         }
     }
 
@@ -458,4 +540,39 @@ object Player {
         }
         context.startActivity(intent)
     }
+}
+
+/// Schema-restriktive DataSource: delegiert http(s) an den übergebenen HTTP-DataSource und
+/// content:// an einen frischen ContentDataSource; alle anderen Schemata (file/asset/resource)
+/// werden abgelehnt. Ersetzt die frühere schema-genaue Factory und erlaubt zugleich einen
+/// content://-Untertitel neben einem https-Video im selben Merging-Source.
+@OptIn(UnstableApi::class)
+private class HttpOrContentDataSource(
+    private val ctx: Context,
+    private val http: DataSource,
+) : DataSource {
+    private var delegate: DataSource = http
+    private val listeners = mutableListOf<TransferListener>()
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        listeners.add(transferListener)
+        http.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        delegate = when (dataSpec.uri.scheme?.lowercase()) {
+            "http", "https" -> http
+            "content" -> ContentDataSource(ctx).also { ds -> listeners.forEach { ds.addTransferListener(it) } }
+            else -> throw IOException("Schema nicht erlaubt: ${dataSpec.uri.scheme}")
+        }
+        return delegate.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = delegate.read(buffer, offset, length)
+
+    override fun getUri(): Uri? = delegate.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
+
+    override fun close() = delegate.close()
 }
