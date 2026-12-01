@@ -1902,7 +1902,12 @@ pub fn run() {
     #[cfg(target_os = "android")]
     init_android_tls();
     // Stufe 2 (TLS-Impersonate) an: auf Android gibt es kein .env, und mit nacktem reqwest
-    // (Stufe 1) blockt die Portal-Anti-Bot. DNS bleibt im Kern fest auf 1.1.1.1.
+    // (Stufe 1) blockt die Portal-Anti-Bot (aniworld-Umbau 2026-12: CF setzt die plain-
+    // Verbindung per TLS-Fingerprint zurück → „error sending request"). WICHTIG: als ENV
+    // setzen, nicht nur set_impersonate() — die Facade lädt pro Abfrage frisch Settings,
+    // und Settings::load() ruft set_impersonate(ENV VINDEX_IMPERSONATE); ohne das ENV würde
+    // der Schalter sofort wieder auf false fallen. DNS bleibt im Kern fest auf 1.1.1.1.
+    std::env::set_var("VINDEX_IMPERSONATE", "1");
     vindex_desktop::core::http::set_impersonate(true);
     // Stufe 3 über den System-WebView (obscura gibt es auf Android nicht). Klasse
     // jetzt (UI-Thread, App-Classloader) cachen, sonst findet der tokio-Thread sie nicht.

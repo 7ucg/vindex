@@ -55,15 +55,21 @@ pub async fn fetch_listing(
     Ok(parse_listing(&body))
 }
 
-/// Reine HTML→Titel-Logik: `a[href^="/anime/stream/"]`, dedupliziert, nur Basis-Links.
+/// Reine HTML→Titel-Logik: `a[href^="/anime/"]` (neues Schema), dedupliziert, nur Basis-Links.
 fn parse_listing(body: &str) -> Vec<CatalogEntry> {
     let doc = Html::parse_document(body);
-    let sel = Selector::parse(r#"a[href^="/anime/stream/"]"#).unwrap();
+    // Seit dem 2026-12-Umbau sind Titel als `/anime/<slug>` verlinkt (vorher
+    // `/anime/stream/<slug>`). `a[href^="/anime/"]` matcht nur `/anime/…` (nicht `/animes`
+    // oder `/animekalender`); Staffel-/Episoden-Unterlinks haben einen `/` im Slug und
+    // werden verworfen.
+    let sel = Selector::parse(r#"a[href^="/anime/"]"#).unwrap();
     let mut seen = std::collections::HashSet::new();
     let mut entries = Vec::new();
     for el in doc.select(&sel) {
         let href = el.value().attr("href").unwrap_or("");
-        let slug = href.trim_start_matches("/anime/stream/");
+        let slug = href.trim_start_matches("/anime/");
+        // `stream/<slug>` (alte Backward-Compat-Links) auf den Slug reduzieren.
+        let slug = slug.strip_prefix("stream/").unwrap_or(slug);
         if slug.is_empty() || slug.contains('/') {
             continue;
         }
@@ -92,52 +98,23 @@ pub async fn classify(
     entry: &CatalogEntry,
     count_episodes: bool,
 ) -> anyhow::Result<Classified> {
-    let url = format!("{BASE}/anime/stream/{}", entry.slug);
+    let url = format!("{BASE}/anime/{}", entry.slug);
     let body = super::fetch_text(client, &url).await?;
 
-    // Alles aus dem (nicht-Send) Html-Dokument hier extrahieren und doc danach
-    // fallenlassen, bevor der nächste await kommt.
+    // Neue Struktur (2026-12): Staffel-Pills `[data-season-pill]` (0 = Filme) und Episoden-
+    // Pills `…/staffel-N/episode-M`. `parse_season_nav`/`count_episode_links` kapseln das.
     let (mut season_indices, episodes_season1, has_filme_tab) = {
-        let doc = Html::parse_document(&body);
-
-        let season_sel = Selector::parse(&format!(
-            r#"a[href^="/anime/stream/{}/staffel-"]"#,
-            entry.slug
-        ))
-        .unwrap();
-        let mut season_nums = std::collections::BTreeSet::new();
-        for el in doc.select(&season_sel) {
-            if let Some(href) = el.value().attr("href") {
-                // Nur reine Staffel-Links zählen, keine Episoden-Unterlinks
-                // (.../staffel-1/episode-3).
-                if href.contains("/episode-") {
-                    continue;
-                }
-                // Staffel-Nummer aus .../staffel-N extrahieren.
-                if let Some(n) = href
-                    .rsplit("/staffel-")
-                    .next()
-                    .and_then(|s| s.parse::<usize>().ok())
-                {
-                    season_nums.insert(n);
-                }
-            }
-        }
-
-        let episode_sel = Selector::parse(".seasonEpisodeTitle").unwrap();
-        let episodes_season1 = doc.select(&episode_sel).count();
-
-        // „Filme"-Tab erkennen (Serien wie Detektiv Conan haben zusätzlich einen
-        // Film-Bereich).
-        let filme_sel =
-            Selector::parse(&format!(r#"a[href="/anime/stream/{}/filme"]"#, entry.slug)).unwrap();
-        let has_filme_tab = doc.select(&filme_sel).next().is_some();
-
-        (
-            season_nums.into_iter().collect::<Vec<_>>(),
-            episodes_season1,
-            has_filme_tab,
-        )
+        let all_seasons = super::serienstream::parse_season_nav(&body);
+        let has_filme_tab = all_seasons.contains(&0);
+        // Nur echte Staffeln (>= 1) zählen als Staffeln; 0 ist der Filme-Bereich.
+        let season_nums: Vec<usize> = all_seasons
+            .into_iter()
+            .filter(|&n| n >= 1)
+            .map(|n| n as usize)
+            .collect();
+        // Die Basis-Seite zeigt Staffel 1 → deren Episoden hier zählen.
+        let episodes_season1 = super::serienstream::count_episode_links(&body);
+        (season_nums, episodes_season1, has_filme_tab)
     };
 
     if season_indices.is_empty() {
@@ -146,7 +123,7 @@ pub async fn classify(
     let seasons = season_indices.len();
 
     let films = if has_filme_tab {
-        count_episodes_on(client, &format!("{BASE}/anime/stream/{}/filme", entry.slug))
+        count_episodes_on(client, &format!("{BASE}/anime/{}/staffel-0", entry.slug))
             .await
             .unwrap_or(0)
     } else {
@@ -160,7 +137,7 @@ pub async fn classify(
             if n == 1 {
                 continue; // Staffel 1 bereits von der Hauptseite.
             }
-            let url = format!("{BASE}/anime/stream/{}/staffel-{}", entry.slug, n);
+            let url = format!("{BASE}/anime/{}/staffel-{}", entry.slug, n);
             total += count_episodes_on(client, &url).await.unwrap_or(0);
         }
         total
@@ -194,7 +171,5 @@ pub async fn classify(
 /// Lädt eine Staffel-/Filme-Seite und zählt die dort gelisteten Episoden/Filme.
 pub async fn count_episodes_on(client: &reqwest::Client, url: &str) -> anyhow::Result<usize> {
     let body = super::fetch_text(client, url).await?;
-    let doc = Html::parse_document(&body);
-    let sel = Selector::parse(".seasonEpisodeTitle").unwrap();
-    Ok(doc.select(&sel).count())
+    Ok(super::serienstream::count_episode_links(&body))
 }

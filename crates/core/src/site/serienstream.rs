@@ -15,7 +15,6 @@ use scraper::{Html, Selector};
 
 use crate::error::{Error, Result};
 use crate::model::{CatalogEntry, Episode, Hoster, Language, ProviderLinks};
-use crate::naming::{episode_number_from_title, strip_episode_marker};
 
 /// Lädt den Serien-Katalog von `/serien?by=alpha` (alphabetisch, voller Katalog).
 pub async fn fetch_catalog(client: &reqwest::Client, base: &str) -> Result<Vec<CatalogEntry>> {
@@ -82,7 +81,9 @@ pub async fn list_seasons(client: &reqwest::Client, base: &str, slug: &str) -> R
         let body = super::fetch_text(client, &url).await?;
         return Ok(parse_sto_seasons(&body, slug));
     }
-    let url = format!("{base}/anime/stream/{slug}");
+    // Neue Canonical-URL `/anime/<slug>` (die alte `/anime/stream/<slug>` ist nur ein
+    // Redirect-Alias und liefert dem plain-Client eine leere Hülle ohne Hoster-Buttons).
+    let url = format!("{base}/anime/{slug}");
     let body = super::fetch_text(client, &url).await?;
     Ok(parse_season_nav(&body))
 }
@@ -148,21 +149,72 @@ fn parse_sto_episodes(body: &str, base: &str, slug: &str, season: u32) -> Vec<Ep
 /// (`div.hosterSiteDirectNav`): numerische Einträge sind Staffeln, „Filme" ist
 /// Staffel 0. Episoden-Links (`data-episode-id`) werden ausgelassen. Sortiert &
 /// dedupliziert.
-fn parse_season_nav(body: &str) -> Vec<u32> {
+pub(crate) fn parse_season_nav(body: &str) -> Vec<u32> {
     let doc = Html::parse_document(body);
-    let nav_sel =
-        Selector::parse("div.hosterSiteDirectNav ul li a:not([data-episode-id])").unwrap();
     let mut out = std::collections::BTreeSet::new();
-    for el in doc.select(&nav_sel) {
-        let text = el.text().collect::<String>();
-        let text = text.trim();
-        if text.eq_ignore_ascii_case("Filme") {
-            out.insert(0);
-        } else if let Ok(n) = text.parse::<u32>() {
+    // Neue aniworld-Struktur (2026-12): Staffel-Pills <a … data-season-pill="N"> (0 = Filme).
+    let pill_sel = Selector::parse("[data-season-pill]").unwrap();
+    for el in doc.select(&pill_sel) {
+        if let Some(n) = el
+            .value()
+            .attr("data-season-pill")
+            .and_then(|s| s.trim().parse::<u32>().ok())
+        {
             out.insert(n);
         }
     }
+    // Fallback: Staffel-Nummern aus `…/staffel-N`-Links (exakt, keine Episoden-Unterlinks).
+    if out.is_empty() {
+        let a_sel = Selector::parse("a[href]").unwrap();
+        for el in doc.select(&a_sel) {
+            if let Some(n) = season_from_href(el.value().attr("href").unwrap_or("")) {
+                out.insert(n);
+            }
+        }
+    }
     out.into_iter().collect()
+}
+
+/// Zählt die distinct Episoden-Pills einer (Staffel-)Seite. Für den Census/Crawl, der die
+/// Folgenzahl pro Staffel braucht. Dedupliziert über die volle Episoden-URL (der Hero-
+/// „Abspielen"-Button verlinkt zusätzlich Episode 1).
+pub(crate) fn count_episode_links(body: &str) -> usize {
+    let doc = Html::parse_document(body);
+    let a_sel = Selector::parse("a[href]").unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for el in doc.select(&a_sel) {
+        let href = el.value().attr("href").unwrap_or("");
+        if episode_from_href(href, None).is_some() {
+            seen.insert(href.to_string());
+        }
+    }
+    seen.len()
+}
+
+/// Staffel-Nummer aus einem reinen `…/staffel-N`-Link (nichts danach). `None` bei
+/// Episoden-Unterlinks (`…/staffel-N/episode-M`) oder Nicht-Staffel-Links.
+fn season_from_href(href: &str) -> Option<u32> {
+    let rest = href.rsplit_once("/staffel-")?.1;
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
+}
+
+/// Episodennummer aus einem `…/staffel-N/episode-M`-Link (nichts nach M). Optional auf
+/// eine bestimmte Staffel eingeschränkt. `None`, wenn das Muster nicht passt.
+fn episode_from_href(href: &str, season: Option<u32>) -> Option<u32> {
+    let (pre, m) = href.rsplit_once("/episode-")?;
+    if m.is_empty() || !m.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let s = season_from_href(pre)?;
+    if let Some(want) = season {
+        if s != want {
+            return None;
+        }
+    }
+    m.parse().ok()
 }
 
 /// Liefert die Episoden einer Staffel (`season = 0` ⇒ Filme-Tab).
@@ -180,11 +232,8 @@ pub async fn list_episodes(
         let body = super::fetch_text(client, &url).await?;
         return Ok(parse_sto_episodes(&body, base, slug, season));
     }
-    let url = if season == 0 {
-        format!("{base}/anime/stream/{slug}/filme")
-    } else {
-        format!("{base}/anime/stream/{slug}/staffel-{season}")
-    };
+    // Canonical `/anime/<slug>/staffel-N`; Filme sind jetzt `staffel-0` (kein `/filme`-Tab).
+    let url = format!("{base}/anime/{slug}/staffel-{season}");
     let body = super::fetch_text(client, &url).await?;
 
     Ok(parse_episodes(&body, base, season))
@@ -200,28 +249,72 @@ pub async fn provider_links(
     base: &str,
     episode_url: &str,
 ) -> Result<ProviderLinks> {
-    let resp = super::fetch(client, episode_url).await?;
-    let status = resp.status().as_u16();
-    let mut body = resp.text().await?;
-    if crate::http::looks_like_challenge(&body, status) {
-        // Anti-Bot Stufe 2 (opt-in): bei Cloudflare-Verdacht einmalig über den
-        // TLS-Impersonate-Client (Chrome-Fingerprint) wiederholen.
-        if crate::http::impersonate_enabled() {
-            body = crate::http::get_text_impersonate(episode_url, None).await?;
+    // aniworld-Umbau 2026-12: die alte `/anime/stream/…`-Episodenseite ist eine leere Hülle
+    // OHNE Hoster-Buttons; nur das Canonical `/anime/…` liefert sie. Index-, Resume- und
+    // Alt-URLs können noch `/anime/stream/` enthalten → hier zentral normalisieren. Für
+    // serienstream.to (`/serie/…`) ist das ein No-op.
+    let episode_url = &episode_url.replacen("/anime/stream/", "/anime/", 1);
+    let mut used_stage3 = false;
+    let mut body = match super::fetch(client, episode_url).await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let mut body = resp.text().await?;
+            if crate::http::looks_like_challenge(&body, status) {
+                // Anti-Bot Stufe 2 (opt-in): bei Cloudflare-Verdacht einmalig über den
+                // TLS-Impersonate-Client (Chrome-Fingerprint) wiederholen.
+                if crate::http::impersonate_enabled() {
+                    body = crate::http::get_text_impersonate(episode_url, None).await?;
+                }
+                // Anti-Bot Stufe 3 (opt-in): kommt die Seite weiter nicht durch (oder ist
+                // Impersonate aus), einen echten Browser versuchen — obscura (Desktop) oder
+                // den System-WebView (Android, über den Provider). Rendert JS und löst JS-/
+                // Cloudflare-Interstitials, DNS erzwungen über 1.1.1.1.
+                if crate::http::looks_like_challenge(&body, status)
+                    && crate::browser::stage3_enabled()
+                {
+                    body = crate::browser::fetch_html(episode_url).await?;
+                    used_stage3 = true;
+                }
+                if crate::http::looks_like_challenge(&body, status) {
+                    return Err(Error::Challenge(episode_url.to_string()));
+                }
+            }
+            body
         }
-        // Anti-Bot Stufe 3 (opt-in): kommt die Seite weiter nicht durch (oder ist
-        // Impersonate aus), einen echten Browser versuchen — obscura (Desktop) oder
-        // den System-WebView (Android, über den Provider). Rendert JS und löst JS-/
-        // Cloudflare-Interstitials, DNS erzwungen über 1.1.1.1.
-        if crate::http::looks_like_challenge(&body, status) && crate::browser::stage3_enabled() {
-            body = crate::browser::fetch_html(episode_url).await?;
+        // Netzwerkfehler des plain-Clients (CF setzt die Verbindung per TLS-Fingerprint
+        // zurück = „error sending request") → NICHT sofort scheitern: erst Stufe 2
+        // (Browser-TLS via wreq), dann Stufe 3 (echter Browser). Schlägt alles fehl, der
+        // Originalfehler.
+        Err(e) => {
+            let via_impersonate = if crate::http::impersonate_enabled() {
+                crate::http::get_text_impersonate(episode_url, None)
+                    .await
+                    .ok()
+            } else {
+                None
+            };
+            if let Some(b) = via_impersonate {
+                b
+            } else if crate::browser::stage3_enabled() {
+                used_stage3 = true;
+                crate::browser::fetch_html(episode_url)
+                    .await
+                    .map_err(|_| e)?
+            } else {
+                return Err(e);
+            }
         }
-        if crate::http::looks_like_challenge(&body, status) {
-            return Err(Error::Challenge(episode_url.to_string()));
+    };
+
+    let mut links = parse_provider_links(&body, base);
+
+    // Leere Server-HTML trotz 200 (z. B. JS-gerenderte Buttons) → einmalig Stufe 3 nachziehen.
+    if links.is_empty() && !used_stage3 && crate::browser::stage3_enabled() {
+        if let Ok(b) = crate::browser::fetch_html(episode_url).await {
+            body = b;
+            links = parse_provider_links(&body, base);
         }
     }
-
-    let links = parse_provider_links(&body, base);
 
     if links.is_empty() {
         return Err(Error::extract(
@@ -235,35 +328,31 @@ pub async fn provider_links(
 /// Reine HTML→Episoden-Logik von [`list_episodes`].
 fn parse_episodes(body: &str, base: &str, season: u32) -> Vec<Episode> {
     let doc = Html::parse_document(body);
-    // Episoden-Zeilen der Staffel; das tbody trägt die Id `season{N}` (Filme: season0).
-    let row_sel = Selector::parse(&format!("tbody#season{season} tr")).unwrap();
-    let title_sel = Selector::parse("td.seasonEpisodeTitle a").unwrap();
-    let span_sel = Selector::parse("span").unwrap();
-
-    let mut out = Vec::new();
-    for (i, row) in doc.select(&row_sel).enumerate() {
-        let Some(a) = row.select(&title_sel).next() else {
-            continue;
-        };
-        let Some(href) = a.value().attr("href") else {
-            continue;
-        };
-        let raw_title = a
-            .select(&span_sel)
-            .next()
-            .map(|s| s.text().collect::<String>())
-            .unwrap_or_default();
-        let title = strip_episode_marker(&raw_title);
-        let explicit_number = episode_number_from_title(&raw_title);
-        out.push(Episode {
-            url: format!("{base}{href}"),
-            title,
-            season,
-            index_in_season: (i + 1) as u32,
-            explicit_number,
-        });
+    // Neue aniworld-Struktur (2026-12): Episoden-Pills
+    // `<li><a href="…/staffel-{season}/episode-{n}" class="alphabet-link nav-link">{n}</a></li>`.
+    // Keine Titel mehr in der Liste; die Nummer kommt aus der URL. Dedupliziert (der Hero-
+    // „Abspielen"-Button verlinkt zusätzlich Episode 1), nach Nummer sortiert.
+    let a_sel = Selector::parse("a[href]").unwrap();
+    let mut by_num: std::collections::BTreeMap<u32, String> = std::collections::BTreeMap::new();
+    for el in doc.select(&a_sel) {
+        let href = el.value().attr("href").unwrap_or("");
+        if let Some(n) = episode_from_href(href, Some(season)) {
+            by_num.entry(n).or_insert_with(|| href.to_string());
+        }
     }
-    out
+    by_num
+        .into_iter()
+        .map(|(n, href)| Episode {
+            // Auf das Canonical `/anime/<slug>/…` normalisieren: die alte `/anime/stream/…`-
+            // Episodenseite ist eine leere Hülle OHNE Hoster-Buttons (je nach Rendering liefert
+            // die Seite noch solche Pill-Links). Nur das `/anime/…`-Format löst sich auf.
+            url: format!("{base}{}", href.replacen("/anime/stream/", "/anime/", 1)),
+            title: String::new(),
+            season,
+            index_in_season: n,
+            explicit_number: Some(n),
+        })
+        .collect()
 }
 
 // ─────────────── serienstream.to-spezifisches Listing (href-basiert) ───────────────
@@ -398,18 +487,45 @@ fn parse_provider_links_serienstream(doc: &Html, base: &str) -> ProviderLinks {
 /// `="3"` („Ger-Sub") → deutscher Untertitel [`Language::GermanSub`].
 /// `data-language-id` hat Vorrang; fehlt sie, entscheidet das `data-language-label`.
 fn language_from_serienstream(id: Option<&str>, label: Option<&str>) -> Option<Language> {
-    match id.map(str::trim) {
-        Some("1") => return Some(Language::GermanDub),
-        Some("2") => return Some(Language::EnglishDub),
-        Some("3") => return Some(Language::GermanSub),
-        _ => {}
+    // Das Label ist site-übergreifend eindeutig (serienstream „Ger-Sub", aniworld seit dem
+    // 2026-12-Umbau „Deutsch · Untertitel") — darum ZUERST. Die numerische id ist mehrdeutig:
+    // aniworld nutzt 2=GerSub/3=EngSub, serienstream 2=EngDub/3=GerSub. Sie bleibt nur Fallback.
+    if let Some(lang) = label.and_then(language_from_provider_label) {
+        return Some(lang);
     }
-    match label.map(|l| l.trim().to_ascii_lowercase()).as_deref() {
-        Some("deutsch") => Some(Language::GermanDub),
-        Some("englisch") => Some(Language::EnglishDub),
-        Some("ger-sub") | Some("gersub") => Some(Language::GermanSub),
+    match id.map(str::trim) {
+        Some("1") => Some(Language::GermanDub),
+        Some("2") => Some(Language::EnglishDub),
+        Some("3") => Some(Language::GermanSub),
         _ => None,
     }
+}
+
+/// Sprache aus dem Provider-Label. Versteht die kurzen serienstream-Formen
+/// („Deutsch", „Englisch", „Ger-Sub") UND die neuen aniworld-Formen
+/// („Deutsch · Synchron", „Deutsch · Untertitel", „Englisch · Untertitel").
+/// Synchron = Dub, Untertitel/Sub = Sub.
+fn language_from_provider_label(label: &str) -> Option<Language> {
+    let l = label.trim().to_ascii_lowercase();
+    if l.is_empty() {
+        return None;
+    }
+    let sub = l.contains("untertitel") || l.contains("sub");
+    if l.contains("deutsch") || l.contains("german") || l.starts_with("ger") {
+        return Some(if sub {
+            Language::GermanSub
+        } else {
+            Language::GermanDub
+        });
+    }
+    if l.contains("englisch") || l.contains("english") || l.starts_with("eng") {
+        return Some(if sub {
+            Language::EnglishSub
+        } else {
+            Language::EnglishDub
+        });
+    }
+    None
 }
 
 #[cfg(test)]
@@ -623,16 +739,16 @@ mod tests {
         );
     }
 
+    // Neue aniworld-Struktur (2026-12): Episoden-Pills, nur Nummern. Der Hero-„Abspielen"-
+    // Button verlinkt Episode 1 zusätzlich (muss dedupliziert werden).
     fn episoden_html() -> &'static str {
-        r#"<table>
-        <tbody id="season1">
-          <tr><td class="seasonEpisodeTitle"><a href="/anime/stream/x/staffel-1/episode-1"><strong>Ankunft</strong> <span>Arrival [Episode 1]</span></a></td></tr>
-          <tr><td>ohne Titelzelle</td></tr>
-          <tr><td class="seasonEpisodeTitle"><a href="/anime/stream/x/staffel-1/episode-3"><span>Plain Title</span></a></td></tr>
-        </tbody>
-        <tbody id="season2">
-          <tr><td class="seasonEpisodeTitle"><a href="/anime/stream/x/staffel-2/episode-1"><span>Other</span></a></td></tr>
-        </tbody></table>"#
+        r#"
+        <a href="/anime/x/staffel-1/episode-1" class="btn btn-primary series-play-btn">Abspielen</a>
+        <ul class="episodes">
+          <li class="nav-item"><a href="/anime/x/staffel-1/episode-1" class="alphabet-link nav-link">1</a></li>
+          <li class="nav-item"><a href="/anime/x/staffel-1/episode-3" class="alphabet-link nav-link">3</a></li>
+          <li class="nav-item"><a href="/anime/x/staffel-2/episode-1" class="alphabet-link nav-link">1</a></li>
+        </ul>"#
     }
 
     #[test]
@@ -640,32 +756,91 @@ mod tests {
         let eps = parse_episodes(episoden_html(), BASE_T, 2);
         assert_eq!(eps.len(), 1);
         assert_eq!(eps[0].season, 2);
-        assert_eq!(eps[0].title, "Other");
+        assert_eq!(eps[0].title, ""); // keine Titel mehr in der Liste
         assert_eq!(
             eps[0].url,
-            "https://example.test/anime/stream/x/staffel-2/episode-1"
+            "https://example.test/anime/x/staffel-2/episode-1"
         );
     }
 
     #[test]
-    fn episoden_titel_marker_und_nummer() {
+    fn episoden_nummer_aus_url() {
         let eps = parse_episodes(episoden_html(), BASE_T, 1);
-        assert_eq!(eps[0].title, "Arrival");
         assert_eq!(eps[0].explicit_number, Some(1));
         assert_eq!(eps[0].index_in_season, 1);
     }
 
     #[test]
-    fn episoden_index_zaehlt_zeilen_ohne_titelzelle_mit() {
+    fn episoden_hero_dupe_wird_entfernt_und_sortiert() {
+        // Staffel 1: Episode 1 (Pill + Hero) + Episode 3 → dedupliziert = 2, nach Nummer sortiert.
         let eps = parse_episodes(episoden_html(), BASE_T, 1);
         assert_eq!(eps.len(), 2);
         assert_eq!(eps[1].index_in_season, 3);
-        assert_eq!(eps[1].explicit_number, None);
+        assert_eq!(eps[1].explicit_number, Some(3));
     }
 
     #[test]
     fn episoden_unbekannte_staffel_ist_leer() {
         assert!(parse_episodes(episoden_html(), BASE_T, 7).is_empty());
+    }
+
+    #[test]
+    fn aniworld_neue_hoster_struktur_label_sprache() {
+        // Neue aniworld-Episodenseite: Button-Schema wie serienstream, aber Labels
+        // „Deutsch · Untertitel" usw. Die id=2 wäre nach serienstream-Semantik EnglishDub —
+        // das Label muss gewinnen (GermanSub). „Anbieter" ist kein echter Hoster.
+        let html = r#"
+        <button data-link-id="1" data-play-url="/r?t=TOK-GERDUB-VOE" data-provider-name="VOE"
+                data-language-label="Deutsch · Synchron" data-language-id="1">VOE</button>
+        <button data-link-id="2" data-play-url="/r?t=TOK-GERSUB-VOE" data-provider-name="VOE"
+                data-language-label="Deutsch · Untertitel" data-language-id="2">VOE</button>
+        <button data-link-id="3" data-play-url="/r?t=TOK-ENGSUB-FM" data-provider-name="Filemoon"
+                data-language-label="Englisch · Untertitel" data-language-id="3">Filemoon</button>
+        <button data-link-id="4" data-play-url="/r?t=TOK-LABEL" data-provider-name="Anbieter"
+                data-language-label="Deutsch · Synchron" data-language-id="1">Anbieter</button>"#;
+        let links = parse_provider_links(html, BASE_T);
+        assert_eq!(
+            links.link(Language::GermanDub, Hoster::Voe),
+            Some("https://example.test/r?t=TOK-GERDUB-VOE")
+        );
+        assert_eq!(
+            links.link(Language::GermanSub, Hoster::Voe),
+            Some("https://example.test/r?t=TOK-GERSUB-VOE")
+        );
+        assert_eq!(
+            links.link(Language::EnglishSub, Hoster::Filemoon),
+            Some("https://example.test/r?t=TOK-ENGSUB-FM")
+        );
+        // „Anbieter" ist kein echter Hoster → GermanDub hat nur VOE.
+        assert_eq!(
+            links.hosters_for(Language::GermanDub).map(|m| m.len()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn provider_label_versteht_beide_formate() {
+        assert_eq!(
+            language_from_provider_label("Deutsch · Synchron"),
+            Some(Language::GermanDub)
+        );
+        assert_eq!(
+            language_from_provider_label("Deutsch · Untertitel"),
+            Some(Language::GermanSub)
+        );
+        assert_eq!(
+            language_from_provider_label("Englisch · Untertitel"),
+            Some(Language::EnglishSub)
+        );
+        assert_eq!(
+            language_from_provider_label("Deutsch"),
+            Some(Language::GermanDub)
+        );
+        assert_eq!(
+            language_from_provider_label("Ger-Sub"),
+            Some(Language::GermanSub)
+        );
+        assert_eq!(language_from_provider_label("Klingon"), None);
     }
 
     // Synthetisches serienstream.to-Listing (href-basiert), echte Struktur.
@@ -712,63 +887,62 @@ mod tests {
 
     #[test]
     fn episoden_filme_tab_ist_staffel_null() {
-        // Der Filme-Tab trägt keine [Episode N]-Marker; Titel bleiben wie sie sind,
-        // die Reihenfolge bestimmt index_in_season.
-        let html = r#"<table><tbody id="season0">
-          <tr><td class="seasonEpisodeTitle"><a href="/anime/stream/x/filme/film-1"><span>Der erste Film</span></a></td></tr>
-          <tr><td class="seasonEpisodeTitle"><a href="/anime/stream/x/filme/film-2"><span>Zweiter Film</span></a></td></tr>
-        </tbody></table>"#;
+        // Filme sind jetzt staffel-0 (kein eigener /filme-Tab mehr), als Episoden-Pills.
+        let html = r#"
+        <ul><li><a href="/anime/x/staffel-0/episode-1" class="alphabet-link">1</a></li>
+            <li><a href="/anime/x/staffel-0/episode-2" class="alphabet-link">2</a></li></ul>"#;
         let eps = parse_episodes(html, BASE_T, 0);
         assert_eq!(eps.len(), 2);
         assert_eq!(eps[0].season, 0);
-        assert_eq!(eps[0].title, "Der erste Film");
-        assert_eq!(eps[0].explicit_number, None);
         assert_eq!(eps[0].index_in_season, 1);
         assert_eq!(
             eps[1].url,
-            "https://example.test/anime/stream/x/filme/film-2"
+            "https://example.test/anime/x/staffel-0/episode-2"
         );
         assert_eq!(eps[1].index_in_season, 2);
     }
 
-    // Synthetische Staffel-Navigation im serienstream/aniworld-Layout.
+    // Neue Staffel-Navigation (2026-12): Staffel-Pills mit data-season-pill (0 = Filme).
     const NAV_HTML: &str = r#"
-    <div class="hosterSiteDirectNav">
-      <ul>
-        <li><a href="/anime/stream/x/filme" title="Filme">Filme</a></li>
-        <li><a href="/anime/stream/x/staffel-1">1</a></li>
-        <li><a href="/anime/stream/x/staffel-2">2</a></li>
-        <li><a href="/anime/stream/x/staffel-3">3</a></li>
-        <li><a href="/anime/stream/x/staffel-1/episode-1" data-episode-id="501">1</a></li>
-        <li><a href="/anime/stream/x/staffel-1/episode-2" data-episode-id="502">2</a></li>
-      </ul>
-    </div>"#;
+    <ul>
+      <li class="nav-item"><a href="/anime/x/staffel-0" data-season-pill="0">Filme</a></li>
+      <li class="nav-item"><a href="/anime/x/staffel-1" data-season-pill="1">1</a></li>
+      <li class="nav-item"><a href="/anime/x/staffel-2" data-season-pill="2">2</a></li>
+      <li class="nav-item"><a href="/anime/x/staffel-3" data-season-pill="3">3</a></li>
+      <li class="nav-item"><a href="/anime/x/staffel-1/episode-1" class="alphabet-link">1</a></li>
+    </ul>"#;
 
     #[test]
     fn staffel_nav_filme_und_staffeln() {
-        // Filme → 0, Staffeln numerisch, Episoden-Links (data-episode-id) ignoriert.
+        // Filme → 0, Staffeln numerisch; Episoden-Pills (ohne data-season-pill) ignoriert.
         assert_eq!(parse_season_nav(NAV_HTML), vec![0, 1, 2, 3]);
     }
 
     #[test]
     fn staffel_nav_sortiert_und_dedupliziert() {
         let html = r##"
-        <div class="hosterSiteDirectNav"><ul>
-          <li><a href="#">3</a></li>
-          <li><a href="#">1</a></li>
-          <li><a href="#">3</a></li>
-          <li><a href="#">2</a></li>
-        </ul></div>"##;
+        <a data-season-pill="3">3</a><a data-season-pill="1">1</a>
+        <a data-season-pill="3">3</a><a data-season-pill="2">2</a>"##;
         assert_eq!(parse_season_nav(html), vec![1, 2, 3]);
     }
 
     #[test]
+    fn staffel_nav_fallback_aus_hrefs() {
+        // Ohne data-season-pill: Staffel-Nummern aus reinen …/staffel-N-Links (Episoden-
+        // Unterlinks ignoriert).
+        let html = r#"
+        <a href="/anime/x/staffel-1">1</a>
+        <a href="/anime/x/staffel-2">2</a>
+        <a href="/anime/x/staffel-2/episode-5">5</a>"#;
+        assert_eq!(parse_season_nav(html), vec![1, 2]);
+    }
+
+    #[test]
     fn staffel_nav_ohne_filme_tab() {
+        // Nur echte Staffeln, kein Filme-Pill (0).
         let html = r##"
-        <div class="hosterSiteDirectNav"><ul>
-          <li><a href="#">1</a></li>
-          <li><a href="#">2</a></li>
-        </ul></div>"##;
+        <a data-season-pill="1">1</a>
+        <a data-season-pill="2">2</a>"##;
         assert_eq!(parse_season_nav(html), vec![1, 2]);
     }
 

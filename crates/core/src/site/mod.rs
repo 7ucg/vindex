@@ -364,9 +364,10 @@ pub fn validate_source_url(url: &str) -> Result<(), String> {
 /// (`…/anime/stream/<slug>/…` bzw. `…/serie/stream/<slug>/…`).
 pub fn slug_from_url(url: &str) -> Option<String> {
     // Reihenfolge wichtig: die spezifischeren `…/stream/`-Marker zuerst, damit ein
-    // `/serie/stream/<slug>` nicht fälschlich den Slug „stream" ergibt. Das echte
-    // serienstream.to nutzt `/serie/<slug>` (ohne `/stream/`), aniworld `/anime/stream/`.
-    for marker in ["/anime/stream/", "/serie/stream/", "/serie/"] {
+    // `/serie/stream/<slug>` nicht fälschlich den Slug „stream" ergibt. aniworld nutzt seit
+    // dem 2026-12-Umbau `/anime/<slug>` (vorher `/anime/stream/<slug>`, bleibt als Alias
+    // gültig); serienstream.to `/serie/<slug>`.
+    for marker in ["/anime/stream/", "/serie/stream/", "/anime/", "/serie/"] {
         if let Some(rest) = url.split(marker).nth(1) {
             let slug = rest.split('/').next().unwrap_or("").trim();
             if !slug.is_empty() {
@@ -494,11 +495,20 @@ mod tests {
 
     #[test]
     fn slug_aus_allen_url_formen() {
-        // aniworld: /anime/stream/<slug>
+        // aniworld ALT: /anime/stream/<slug> (Alias, bleibt gültig)
         assert_eq!(
             slug_from_url("https://aniworld.to/anime/stream/one-piece/staffel-1/episode-1")
                 .as_deref(),
             Some("one-piece")
+        );
+        // aniworld NEU (2026-12): /anime/<slug> ohne /stream/
+        assert_eq!(
+            slug_from_url("https://aniworld.to/anime/one-piece/staffel-1/episode-1").as_deref(),
+            Some("one-piece")
+        );
+        assert_eq!(
+            slug_from_url("https://aniworld.to/anime/boruto-naruto-next-generations").as_deref(),
+            Some("boruto-naruto-next-generations")
         );
         // serienstream REAL: /serie/<slug> (ohne /stream/)
         assert_eq!(
