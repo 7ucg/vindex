@@ -11,6 +11,12 @@ import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 
 class MainActivity : TauriActivity() {
   // Für die App-Sperre: true, sobald die Activity wirklich gestoppt wurde (App im Hintergrund
@@ -124,6 +130,27 @@ class MainActivity : TauriActivity() {
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
       } catch (_: Throwable) {
       }
+    }
+    scheduleBgSync()
+  }
+
+  // Abo-Prüfung im Hintergrund alle 12 h (nur bei Netz + genug Akku). KEEP = einmal eingeplant,
+  // nicht bei jedem Start neu. Die native Seite überspringt sicher, wenn der Prozess kalt ist.
+  private fun scheduleBgSync() {
+    try {
+      val constraints = Constraints.Builder()
+        .setRequiredNetworkType(NetworkType.CONNECTED)
+        .setRequiresBatteryNotLow(true)
+        .build()
+      val req = PeriodicWorkRequestBuilder<BgSyncWorker>(12, TimeUnit.HOURS)
+        .setConstraints(constraints)
+        .build()
+      WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+        "vindex-abo-check",
+        ExistingPeriodicWorkPolicy.KEEP,
+        req,
+      )
+    } catch (_: Throwable) {
     }
   }
 

@@ -155,6 +155,19 @@ fn clean_title_for_notif(s: &str) -> String {
 #[tauri::command]
 async fn run_sub_check(backend: tauri::State<'_, Backend>) -> Result<Vec<String>, String> {
     #[cfg(target_os = "android")]
+    {
+        sub_check_core(&backend).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = backend;
+        Ok(vec![])
+    }
+}
+
+/// Kern der Abo-Prüfung — von `run_sub_check` (Command) und dem Hintergrund-Worker geteilt.
+#[cfg(target_os = "android")]
+async fn sub_check_core(backend: &Backend) -> Result<Vec<String>, String> {
     let raw = match call_app_static(
         "to.vindex.mobile.AppPrefs",
         true,
@@ -1927,6 +1940,47 @@ pub extern "system" fn Java_to_vindex_mobile_Stage3WebView_nativeStage3Result<'c
             Ok(())
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
+
+/// JNI-Einstieg für den Hintergrund-Worker (WorkManager): frischt den Index auf und prüft die
+/// Abos (wie `run_sub_check`, aber ohne UI). Läuft NUR, wenn der Prozess bereits Tauri-
+/// initialisiert ist (`ndk_context` gesetzt) — in einem frischen Worker-Prozess ohne Activity
+/// wird sicher übersprungen (kein fragiles Re-Init der JNI-/TLS-Brücke, keine Race mit der
+/// Activity-Init). Gibt die Zahl der Titel mit neuen Folgen zurück, `-1` = übersprungen/Fehler.
+/// Voll defensiv: `catch_unwind` an der FFI-Grenze, nie ein Panic über die Grenze.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_to_vindex_mobile_BgSyncWorker_nativeSync<'c>(
+    _env: jni::EnvUnowned<'c>,
+    _class: jni::objects::JClass<'c>,
+) -> jni::sys::jint {
+    std::panic::catch_unwind(|| {
+        // Nur bei warmem (Tauri-initialisiertem) Prozess arbeiten.
+        let c = ndk_context::android_context();
+        if c.vm().is_null() || c.context().is_null() {
+            return -1;
+        }
+        let rt = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(_) => return -1,
+        };
+        rt.block_on(async {
+            // Index auffrischen (Fehler ignorieren — dann gegen den vorhandenen Stand prüfen).
+            let _ = fetch_index_update(vindex_desktop::index_dir()).await;
+            let backend = match Backend::new() {
+                Ok(b) => b,
+                Err(_) => return -1,
+            };
+            match sub_check_core(&backend).await {
+                Ok(v) => v.len() as i32,
+                Err(_) => -1,
+            }
+        })
+    })
+    .unwrap_or(-1)
 }
 
 /// Rollierende Index-Daten-Release (täglicher CI-Crawl) — dieselbe wie beim Desktop.
