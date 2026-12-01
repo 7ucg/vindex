@@ -1284,6 +1284,56 @@ fn saf_clear() -> Result<(), String> {
     }
 }
 
+/// Schreibt die Sicherung (JSON) als Datei nach `Download/vindex` (MediaStore, ohne Picker)
+/// und gibt den Dateinamen zurück (leer bei Fehler). Android-only.
+#[tauri::command]
+fn backup_export_file(json: String) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        Ok(
+            match call_app_static(
+                "to.vindex.mobile.BackupStore",
+                true,
+                "exportJson",
+                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                &[&json],
+                AppRet::Str,
+            ) {
+                AppOut::Str(s) => s,
+                _ => String::new(),
+            },
+        )
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = json;
+        Err("nur auf Android".into())
+    }
+}
+
+/// Öffnet den Datei-Picker (ACTION_OPEN_DOCUMENT) für eine JSON-Sicherung. Der Inhalt wird
+/// nach der Auswahl direkt per evaluateJavascript an `window.__vindexBackupImport(json)`
+/// übergeben (asynchron, kein Rückgabewert hier). Android-only.
+#[tauri::command]
+fn backup_pick() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = call_app_static(
+            "to.vindex.mobile.MainActivity",
+            false,
+            "pickBackup",
+            "()V",
+            &[],
+            AppRet::Void,
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Err("nur auf Android".into())
+    }
+}
+
 /// Holt (und löscht) den Key der zuletzt komplett abgespielten Folge. Das Frontend
 /// fragt beim Rückkehren aus dem Player, ob automatisch die nächste Folge starten soll.
 /// "" = keine Folge zu Ende gelaufen (z. B. manuell verlassen).
@@ -2055,6 +2105,8 @@ pub fn run() {
             saf_pick,
             saf_status,
             saf_clear,
+            backup_export_file,
+            backup_pick,
             playback_ended,
             take_pending_play,
             episode_hosters,

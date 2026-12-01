@@ -112,6 +112,9 @@ const I18N = {
     "backup.ph": "JSON zum Importieren hier einfügen …",
     "backup.export": "Exportieren",
     "backup.import": "Importieren",
+    "backup.fileexport": "In Datei exportieren",
+    "backup.fileimport": "Aus Datei importieren",
+    "backup.saved": "Gespeichert: {name}",
     // Toggles (Label-Teil; „: an/aus" hängt refresh dran)
     "tgl.wifionly": "Nur über WLAN laden",
     "tgl.batterysave": "Nicht bei <20% Akku",
@@ -307,6 +310,9 @@ const I18N = {
     "backup.ph": "Paste JSON to import here …",
     "backup.export": "Export",
     "backup.import": "Import",
+    "backup.fileexport": "Export to file",
+    "backup.fileimport": "Import from file",
+    "backup.saved": "Saved: {name}",
     "tgl.wifionly": "Download over Wi-Fi only",
     "tgl.batterysave": "Not below 20% battery",
     "tgl.parallel": "Concurrent downloads",
@@ -2695,37 +2701,88 @@ document.getElementById("diagcopy").addEventListener("click", async () => {
 // Sicherung: nur die lokalen UI-Zustände (keine Episoden-Positionen — die sind
 // gerätelokal). Import akzeptiert ausschließlich diese Schlüssel, Werte bleiben Strings.
 const BK_KEYS = ["vindex:cw", "vindex:wl", "vindex:theme", "vindex:lastportal"];
-document.getElementById("bkexport").addEventListener("click", () => {
+function buildBackupJson() {
   const o = {};
   for (const k of BK_KEYS) {
     const v = localStorage.getItem(k);
     if (v != null) o[k] = v;
   }
-  document.getElementById("backupbox").value = JSON.stringify(o);
+  return JSON.stringify(o);
+}
+// Wendet eine JSON-Sicherung an (nur Whitelist-Keys, reine Strings). Gibt die Anzahl
+// übernommener Schlüssel zurück; wirft bei ungültigem JSON.
+function applyBackup(jsonStr) {
+  const o = JSON.parse((jsonStr || "").trim());
+  if (!o || typeof o !== "object") throw new Error("kein Objekt");
+  let n = 0;
+  for (const k of BK_KEYS) {
+    if (typeof o[k] === "string") {
+      localStorage.setItem(k, o[k]);
+      n++;
+    }
+  }
+  applyTheme();
+  refreshTheme();
+  return n;
+}
+document.getElementById("bkexport").addEventListener("click", () => {
+  document.getElementById("backupbox").value = buildBackupJson();
 });
 document.getElementById("bkimport").addEventListener("click", () => {
   const btn = document.getElementById("bkimport");
-  const box = document.getElementById("backupbox");
   try {
-    const o = JSON.parse(box.value.trim());
-    if (!o || typeof o !== "object") throw new Error("kein Objekt");
-    let n = 0;
-    for (const k of BK_KEYS) {
-      if (typeof o[k] === "string") {
-        localStorage.setItem(k, o[k]);
-        n++;
-      }
-    }
-    applyTheme();
-    refreshTheme();
-    btn.textContent = t('backup.imported', {n});
+    const n = applyBackup(document.getElementById("backupbox").value);
+    btn.textContent = t("backup.imported", { n });
   } catch (_) {
-    btn.textContent = t('backup.badjson');
+    btn.textContent = t("backup.badjson");
   }
   setTimeout(() => {
-    btn.textContent = t('backup.import');
+    btn.textContent = t("backup.import");
   }, 2500);
 });
+// In Datei exportieren (Download/vindex, ohne Picker).
+const bkFileExport = document.getElementById("bkfileexport");
+if (bkFileExport) {
+  bkFileExport.addEventListener("click", async () => {
+    try {
+      const name = await invoke("backup_export_file", { json: buildBackupJson() });
+      bkFileExport.textContent = name ? t("backup.saved", { name }) : t("backup.badjson");
+    } catch (_) {
+      bkFileExport.textContent = t("backup.badjson");
+    }
+    setTimeout(() => {
+      bkFileExport.textContent = t("backup.fileexport");
+    }, 3000);
+  });
+}
+// Aus Datei importieren: öffnet den Picker; das native MainActivity injiziert den Inhalt
+// nach der Auswahl über window.__vindexBackupImport.
+const bkFileImport = document.getElementById("bkfileimport");
+if (bkFileImport) {
+  bkFileImport.addEventListener("click", () => {
+    try {
+      invoke("backup_pick");
+    } catch (_) {
+      /* egal */
+    }
+  });
+}
+// Vom nativen Datei-Picker aufgerufen (MainActivity.importBackup → evaluateJavascript).
+window.__vindexBackupImport = (jsonStr) => {
+  const btn = document.getElementById("bkfileimport") || document.getElementById("bkimport");
+  try {
+    const n = applyBackup(jsonStr);
+    if (btn) btn.textContent = t("backup.imported", { n });
+    refreshNet();
+  } catch (_) {
+    if (btn) btn.textContent = t("backup.badjson");
+  }
+  if (btn) {
+    setTimeout(() => {
+      btn.textContent = t("backup.fileimport");
+    }, 2500);
+  }
+};
 
 // Abos: manuell nach neuen Folgen suchen (On-Demand, index-basiert, mit Notification).
 document.getElementById("subcheck").addEventListener("click", async () => {
