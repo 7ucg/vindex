@@ -138,6 +138,13 @@ class PlayerActivity : ComponentActivity() {
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
+        // Qualitäts-Begrenzung (0 = Auto/adaptiv): kappt bei HLS die Video-Höhe, spart Daten.
+        val maxHeight = intent.getIntExtra("maxHeight", 0)
+        if (maxHeight > 0) {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(Int.MAX_VALUE, maxHeight)
+                .build()
+        }
         playerView.player = p
         // Folge zu Ende: Resume verwerfen, "last_ended"-Marker setzen (fürs automatische
         // Weiterspielen im Frontend) und den Player schließen -> Rückkehr zur Folgenliste.
@@ -318,13 +325,21 @@ class PlayerActivity : ComponentActivity() {
 /// und optionalen AniSkip-Intervallen (JSON-Array).
 object Player {
     @JvmStatic
-    fun launch(context: Context, url: String, referer: String?, skips: String?, episodeKey: String?) {
+    fun launch(
+        context: Context,
+        url: String,
+        referer: String?,
+        skips: String?,
+        episodeKey: String?,
+        maxHeight: Int,
+    ) {
         val intent = Intent(context, PlayerActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra("url", url)
             if (!referer.isNullOrEmpty()) putExtra("referer", referer)
             if (!skips.isNullOrEmpty()) putExtra("skips", skips)
             if (!episodeKey.isNullOrEmpty()) putExtra("key", episodeKey)
+            if (maxHeight > 0) putExtra("maxHeight", maxHeight)
         }
         context.startActivity(intent)
     }

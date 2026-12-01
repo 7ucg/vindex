@@ -18,6 +18,14 @@ function incognito() {
 function playKey(k) {
   return incognito() ? null : k;
 }
+// Qualitäts-Begrenzung fürs Streaming (max. Video-Höhe, 0 = Auto/adaptiv).
+function qualityCap() {
+  try {
+    return parseInt(localStorage.getItem("vindex:quality") || "0", 10) || 0;
+  } catch {
+    return 0;
+  }
+}
 
 // ---- Weiterschauen (Home) ----------------------------------------------------
 // Der Player kennt nur die Episoden-URL + Position (vindex_resume). Titel/Label/Poster-
@@ -927,6 +935,7 @@ async function playEpisode(e, badge) {
       referer: r.referer,
       skips: skips && skips.length ? JSON.stringify(skips) : null,
       episodeKey: playKey(e.url),
+      maxHeight: qualityCap(),
     });
     curPlayKey = e.url;
     badge.textContent = "▶";
@@ -953,6 +962,7 @@ async function playResolved(r, e, badge, label) {
     referer: r.referer,
     skips: skips && skips.length ? JSON.stringify(skips) : null,
     episodeKey: playKey(e.url),
+    maxHeight: qualityCap(),
   });
   curPlayKey = e.url;
   badge.textContent = "▶";
@@ -1705,6 +1715,23 @@ incogBtn.addEventListener("click", () => {
   refreshIncognito();
 });
 
+// Streaming-Qualität: Selector ↔ localStorage (greift beim nächsten Abspielen).
+const qualityEl = document.getElementById("quality");
+function refreshQuality() {
+  try {
+    qualityEl.value = String(qualityCap());
+  } catch {
+    /* egal */
+  }
+}
+qualityEl.addEventListener("change", () => {
+  try {
+    localStorage.setItem("vindex:quality", qualityEl.value);
+  } catch {
+    /* egal */
+  }
+});
+
 // ---- App-Sperre (PIN) --------------------------------------------------------
 // Rein lokal: gespeichert wird nur ein SHA-256-Hash der PIN (mit festem Salt), nie die PIN
 // selbst. Das Overlay (#lock, z-index über allem) wird beim Start und beim Zurückkehren in
@@ -1842,6 +1869,7 @@ async function refreshNet() {
   refreshPar();
   refreshIncognito();
   refreshLockState();
+  refreshQuality();
   const dns = document.getElementById("netdns");
   const imp = document.getElementById("netimp");
   const st3 = document.getElementById("netstage3");

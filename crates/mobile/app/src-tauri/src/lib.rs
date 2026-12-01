@@ -1401,6 +1401,7 @@ fn play(
     referer: Option<String>,
     skips: Option<String>,
     episode_key: Option<String>,
+    max_height: Option<u32>,
 ) -> Result<(), String> {
     // Defense-in-Depth (play ist ein IPC-Command, auch wenn url/referer aus dem
     // eigenen Resolver kommen): fail-closed parsen und die NORMALISIERTE URL
@@ -1541,7 +1542,7 @@ fn play(
                 _ => JObject::null(),
             };
             let sig = RuntimeMethodSignature::from_str(
-                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V",
             )?;
             env.call_static_method(
                 &class,
@@ -1553,6 +1554,7 @@ fn play(
                     JValue::Object(&jref),
                     JValue::Object(&jskips),
                     JValue::Object(&jkey),
+                    JValue::Int(max_height.unwrap_or(0) as i32),
                 ],
             )?;
             Ok(())
@@ -1561,7 +1563,7 @@ fn play(
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (url, referer, skips, episode_key);
+        let _ = (url, referer, skips, episode_key, max_height);
         Err("Player nur auf Android".into())
     }
 }
