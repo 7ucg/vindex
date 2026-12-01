@@ -201,6 +201,21 @@
       /* Settings-Overlay (teilt Stil mit #detail) */
       #settings { position: fixed; inset: 0; z-index: 25; background: var(--bg);
         display: flex; flex-direction: column; }
+      /* App-Sperre — über allem (höher als Player/Settings). */
+      #lock { position: fixed; inset: 0; z-index: 100; background: var(--bg);
+        display: flex; align-items: center; justify-content: center;
+        padding: calc(var(--safe-top) + 16px) 20px calc(var(--safe-bottom) + 16px); }
+      #lock .lockbox { width: min(360px, 100%); display: flex; flex-direction: column; gap: 14px;
+        align-items: stretch; text-align: center; }
+      #lock .lockbrand { font-weight: 800; font-size: 26px; letter-spacing: .5px; color: var(--accent); }
+      #lock .locktitle { color: var(--muted); font-size: 14px; }
+      #lock input { font-size: 22px; text-align: center; letter-spacing: 6px; padding: 14px 12px;
+        border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+      #lock input:focus { outline: none; border-color: var(--accent); }
+      #lock button { padding: 14px; border-radius: 12px; border: 0; background: var(--accent);
+        color: #fff; font-weight: 700; font-size: 16px; }
+      #lock.err input { border-color: #ff5a5a; animation: lockshake .3s; }
+      @keyframes lockshake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-7px)} 75%{transform:translateX(7px)} }
       #settings .dhead { position: sticky; top: 0; display: flex; align-items: center; gap: 10px;
         padding: calc(var(--safe-top) + 10px) 12px 10px;
         background: color-mix(in srgb, var(--bg) 90%, transparent);
@@ -230,6 +245,16 @@
     </style>
   </head>
   <body>
+    <!-- App-Sperre: liegt über allem, bis die richtige PIN eingegeben ist. -->
+    <div id="lock" hidden>
+      <div class="lockbox">
+        <div class="lockbrand">vindex</div>
+        <div class="locktitle" id="lockmsg">PIN eingeben</div>
+        <input id="lockpin" type="password" inputmode="numeric" autocomplete="off"
+               enterkeyhint="go" placeholder="••••" maxlength="12" aria-label="PIN" />
+        <button id="lockgo">Entsperren</button>
+      </div>
+    </div>
     <header>
       <div class="brand">vindex</div>
       <div class="searchrow">
@@ -377,6 +402,16 @@
           <pre class="diag" id="diag">…</pre>
           <div class="sbtns">
             <button id="diagcopy">Kopieren</button>
+          </div>
+        </div>
+        <div class="srow">
+          <h3>App-Sperre</h3>
+          <p>Optionale PIN-Sperre beim Öffnen (und nach dem Zurückkehren in die App). Rein
+            lokal, nur ein Hash wird gespeichert — kein Passwort-Ersatz, aber ein Blick-Schutz.</p>
+          <p>Status: <span class="val" id="lockstate">—</span></p>
+          <div class="sbtns">
+            <button id="locksetbtn">PIN setzen</button>
+            <button id="lockoffbtn">PIN entfernen</button>
           </div>
         </div>
         <div class="srow">

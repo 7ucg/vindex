@@ -1479,7 +1479,7 @@ async function playLocal(uri, card) {
 // abspielen. Einmalig (take_pending_play löscht den Marker).
 let pendingPlayBusy = false;
 async function checkPendingPlay() {
-  if (pendingPlayBusy) return;
+  if (pendingPlayBusy || locked) return; // nicht hinter der App-Sperre abspielen
   pendingPlayBusy = true;
   try {
     const uri = (await invoke("take_pending_play")) || "";
@@ -1705,12 +1705,143 @@ incogBtn.addEventListener("click", () => {
   refreshIncognito();
 });
 
+// ---- App-Sperre (PIN) --------------------------------------------------------
+// Rein lokal: gespeichert wird nur ein SHA-256-Hash der PIN (mit festem Salt), nie die PIN
+// selbst. Das Overlay (#lock, z-index über allem) wird beim Start und beim Zurückkehren in
+// die App gezeigt, solange eine PIN gesetzt ist. Dasselbe Overlay dient — über Modi — auch
+// zum Setzen/Bestätigen/Entfernen (prompt() ist im WebView unzuverlässig).
+const LOCK_KEY = "vindex:pinhash";
+const lockEl = document.getElementById("lock");
+const lockPin = document.getElementById("lockpin");
+const lockGo = document.getElementById("lockgo");
+const lockMsg = document.getElementById("lockmsg");
+let locked = false;
+let lockMode = "unlock"; // unlock | set1 | set2 | remove
+let pinTmp = "";
+
+async function sha256Hex(s) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("vindex-pin:" + s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function pinSet() {
+  try {
+    return !!localStorage.getItem(LOCK_KEY);
+  } catch {
+    return false;
+  }
+}
+function openLock(mode) {
+  lockMode = mode;
+  lockEl.classList.remove("err");
+  lockPin.value = "";
+  lockMsg.textContent =
+    mode === "set1"
+      ? "Neue PIN (4–12 Ziffern)"
+      : mode === "set2"
+        ? "PIN wiederholen"
+        : mode === "remove"
+          ? "PIN zum Entfernen eingeben"
+          : "PIN eingeben";
+  lockGo.textContent = mode === "set1" || mode === "set2" ? "Weiter" : "Entsperren";
+  if (mode === "unlock" || mode === "remove") locked = true;
+  lockEl.hidden = false;
+  setTimeout(() => lockPin.focus(), 60);
+}
+function lockErr(msg) {
+  lockEl.classList.add("err");
+  if (msg) lockMsg.textContent = msg;
+  lockPin.value = "";
+  setTimeout(() => lockEl.classList.remove("err"), 600);
+}
+async function lockSubmit() {
+  const v = lockPin.value.trim();
+  let stored = "";
+  try {
+    stored = localStorage.getItem(LOCK_KEY) || "";
+  } catch {
+    /* egal */
+  }
+  if (lockMode === "unlock") {
+    if (v && (await sha256Hex(v)) === stored) {
+      locked = false;
+      lockEl.hidden = true;
+    } else {
+      lockErr();
+    }
+    return;
+  }
+  if (lockMode === "remove") {
+    if (v && (await sha256Hex(v)) === stored) {
+      try {
+        localStorage.removeItem(LOCK_KEY);
+      } catch {
+        /* egal */
+      }
+      locked = false;
+      lockEl.hidden = true;
+      refreshLockState();
+    } else {
+      lockErr();
+    }
+    return;
+  }
+  if (lockMode === "set1") {
+    if (!/^\d{4,12}$/.test(v)) {
+      lockErr("4–12 Ziffern");
+      return;
+    }
+    pinTmp = v;
+    openLock("set2");
+    return;
+  }
+  if (lockMode === "set2") {
+    if (v !== pinTmp) {
+      pinTmp = "";
+      openLock("set1");
+      lockErr("PINs verschieden");
+      return;
+    }
+    try {
+      localStorage.setItem(LOCK_KEY, await sha256Hex(v));
+    } catch {
+      /* egal */
+    }
+    pinTmp = "";
+    lockEl.hidden = true;
+    refreshLockState();
+  }
+}
+lockGo.addEventListener("click", lockSubmit);
+lockPin.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") lockSubmit();
+});
+
+// Settings-Bedienung der App-Sperre.
+const lockStateEl = document.getElementById("lockstate");
+const lockSetBtn = document.getElementById("locksetbtn");
+const lockOffBtn = document.getElementById("lockoffbtn");
+function refreshLockState() {
+  lockStateEl.textContent = pinSet() ? "aktiv" : "aus";
+  lockSetBtn.textContent = pinSet() ? "PIN ändern" : "PIN setzen";
+  lockOffBtn.hidden = !pinSet();
+}
+lockSetBtn.addEventListener("click", () => openLock("set1"));
+lockOffBtn.addEventListener("click", () => openLock("remove"));
+
+// Erneut sperren, wenn die App aus dem Hintergrund zurückkommt. Der Tauri-Android-WebView
+// feuert KEINE visibilitychange-/focus-Events, darum ruft MainActivity.onResume (nach einem
+// echten onStop) diese Funktion über evaluateJavascript auf.
+window.__vindexRelock = () => {
+  if (pinSet()) openLock("unlock");
+};
+
 // Netzwerk-/Datenschutz-Status (aus dem Kern, nicht hardkodiert).
 async function refreshNet() {
   refreshWifiOnly();
   refreshBatterySave();
   refreshPar();
   refreshIncognito();
+  refreshLockState();
   const dns = document.getElementById("netdns");
   const imp = document.getElementById("netimp");
   const st3 = document.getElementById("netstage3");
@@ -1952,7 +2083,7 @@ safClearBtn.addEventListener("click", async () => {
 // Player setzt bei Episodenende einen Marker und schließt sich). Nur wenn die Detail-
 // ansicht offen ist und es eine nächste Folge in der Liste gibt.
 async function maybeAutoNext() {
-  if (detailEl.hidden || playing) return;
+  if (detailEl.hidden || playing || locked) return;
   let ended = "";
   try {
     ended = (await invoke("playback_ended")) || "";
@@ -2055,5 +2186,7 @@ window.addEventListener("touchend", async () => {
 });
 
 loadCatalog("aniworld");
+// App-Sperre: ist eine PIN gesetzt, sofort das Lock-Overlay zeigen (deckt die ladende UI ab).
+if (pinSet()) openLock("unlock");
 // Kaltstart über die „Abspielen"-Notification? Dann direkt offline abspielen.
 checkPendingPlay();

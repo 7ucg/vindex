@@ -4,11 +4,44 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 
 class MainActivity : TauriActivity() {
+  // Für die App-Sperre: true, sobald die Activity wirklich gestoppt wurde (App im Hintergrund
+  // bzw. der Player verdeckt sie). Beim Zurückkehren (onResume) wird dann neu gesperrt. Der
+  // WebView feuert auf Android keine visibilitychange-Events, darum dieser native Weg.
+  private var wasStopped = false
+
+  override fun onStop() {
+    wasStopped = true
+    super.onStop()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (wasStopped) {
+      wasStopped = false
+      findWebView(window.decorView)?.evaluateJavascript(
+        "window.__vindexRelock && window.__vindexRelock()",
+        null,
+      )
+    }
+  }
+
+  private fun findWebView(v: View): WebView? {
+    if (v is WebView) return v
+    if (v is ViewGroup) {
+      for (i in 0 until v.childCount) {
+        findWebView(v.getChildAt(i))?.let { return it }
+      }
+    }
+    return null
+  }
   // SAF-Ordnerwahl für Downloads. Muss vor STARTED registriert werden (Feld-Initializer).
   private val openTree =
     registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
