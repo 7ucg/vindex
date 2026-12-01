@@ -255,73 +255,73 @@
         <div class="lockbrand">vindex</div>
         <div class="locktitle" id="lockmsg">PIN eingeben</div>
         <input id="lockpin" type="password" inputmode="numeric" autocomplete="off"
-               enterkeyhint="go" placeholder="••••" maxlength="12" aria-label="PIN" />
+               enterkeyhint="go" placeholder="••••" maxlength="12" aria-label="PIN" data-i18n-al="aria.pin" />
         <button id="lockgo">Entsperren</button>
       </div>
     </div>
     <header>
       <div class="brand">vindex</div>
       <div class="searchrow">
-        <input id="q" type="search" placeholder="Suchen …" enterkeyhint="search" />
-        <button id="gear" class="gear" aria-label="Einstellungen">⚙</button>
+        <input id="q" type="search" placeholder="Suchen …" enterkeyhint="search" data-i18n-ph="search.ph" />
+        <button id="gear" class="gear" aria-label="Einstellungen" data-i18n-al="settings.open">⚙</button>
       </div>
       <div class="recents" id="recents" hidden></div>
       <div class="filters" id="filters" hidden>
-        <select id="fsort" aria-label="Sortierung">
-          <option value="az">A–Z</option>
-          <option value="za">Z–A</option>
-          <option value="rating_desc">Bewertung</option>
-          <option value="popular">Beliebt</option>
-          <option value="newest">Neueste</option>
-          <option value="year_desc">Jahr ↓</option>
-          <option value="year_asc">Jahr ↑</option>
+        <select id="fsort" aria-label="Sortierung" data-i18n-al="aria.sort">
+          <option value="az" data-i18n="sort.az">A–Z</option>
+          <option value="za" data-i18n="sort.za">Z–A</option>
+          <option value="rating_desc" data-i18n="sort.rating">Bewertung</option>
+          <option value="popular" data-i18n="sort.popular">Beliebt</option>
+          <option value="newest" data-i18n="sort.newest">Neueste</option>
+          <option value="year_desc" data-i18n="sort.yeardown">Jahr ↓</option>
+          <option value="year_asc" data-i18n="sort.yearup">Jahr ↑</option>
         </select>
-        <select id="fgenre" aria-label="Genre"></select>
-        <select id="fyear" aria-label="Jahr"></select>
-        <select id="flang" aria-label="Sprache">
-          <option value="">Alle Sprachen</option>
+        <select id="fgenre" aria-label="Genre" data-i18n-al="aria.genre"></select>
+        <select id="fyear" aria-label="Jahr" data-i18n-al="aria.year"></select>
+        <select id="flang" aria-label="Sprache" data-i18n-al="aria.lang">
+          <option value="" data-i18n="filter.alllang">Alle Sprachen</option>
           <option value="German Dub">German Dub</option>
           <option value="German Sub">German Sub</option>
           <option value="English Sub">English Sub</option>
           <option value="English Dub">English Dub</option>
         </select>
-        <select id="fstatus" aria-label="Status" hidden>
-          <option value="">Jeder Status</option>
-          <option value="ongoing">Laufend</option>
-          <option value="completed">Abgeschlossen</option>
+        <select id="fstatus" aria-label="Status" hidden data-i18n-al="aria.status">
+          <option value="" data-i18n="filter.anystatus">Jeder Status</option>
+          <option value="ongoing" data-i18n="status.running">Laufend</option>
+          <option value="completed" data-i18n="status.done">Abgeschlossen</option>
         </select>
-        <select id="flib" aria-label="Bibliothek">
-          <option value="">Alle Titel</option>
-          <option value="lib">In Bibliothek</option>
+        <select id="flib" aria-label="Bibliothek" data-i18n-al="aria.library">
+          <option value="" data-i18n="filter.alltitles">Alle Titel</option>
+          <option value="lib" data-i18n="filter.inlibrary">In Bibliothek</option>
         </select>
       </div>
     </header>
-    <div id="ptr" hidden>Ziehen zum Aktualisieren</div>
+    <div id="ptr" hidden data-i18n="ptr.pull">Ziehen zum Aktualisieren</div>
     <div id="azrail" hidden></div>
     <main>
       <div id="status">Lade …</div>
       <div id="grid" class="grid" hidden></div>
     </main>
     <nav>
-      <button data-home="1">Weiter</button>
+      <button data-home="1" data-i18n="nav.home">Weiter</button>
       <button data-portal="aniworld" class="on">aniworld</button>
       <button data-portal="serienstream">serien</button>
       <button data-portal="filmo">filmo</button>
-      <button data-lib="1">Offline</button>
+      <button data-lib="1" data-i18n="nav.offline">Offline</button>
     </nav>
     <div id="detail" hidden>
       <div class="dhead">
-        <button class="back" id="dback" aria-label="Zurück">‹</button>
+        <button class="back" id="dback" aria-label="Zurück" data-i18n-al="aria.back">‹</button>
         <div class="dtitle" id="dtitle"></div>
-        <button class="dstar" id="dcoll" aria-label="Sammlung">📁</button>
-        <button class="dstar" id="dstar" aria-label="Merken">☆</button>
+        <button class="dstar" id="dcoll" aria-label="Sammlung" data-i18n-al="aria.collection">📁</button>
+        <button class="dstar" id="dstar" aria-label="Merken" data-i18n-al="aria.watchlist">☆</button>
       </div>
       <div class="dbody">
         <div class="dcollpanel" id="dcollpanel" hidden>
           <div class="collchips" id="collchips"></div>
           <div class="collnew">
-            <input id="collname" type="text" placeholder="Neue Sammlung …" />
-            <button id="collcreate">Anlegen</button>
+            <input id="collname" type="text" placeholder="Neue Sammlung …" data-i18n-ph="coll.new.ph" />
+            <button id="collcreate" data-i18n="coll.create">Anlegen</button>
           </div>
         </div>
         <img id="dposter" class="dposter" alt="" hidden />
@@ -334,43 +334,43 @@
     </div>
     <div id="settings" hidden>
       <div class="dhead">
-        <button class="back" id="sback" aria-label="Zurück">‹</button>
-        <div class="dtitle">Einstellungen</div>
+        <button class="back" id="sback" aria-label="Zurück" data-i18n-al="aria.back">‹</button>
+        <div class="dtitle" data-i18n="set.title">Einstellungen</div>
       </div>
       <div class="sbody">
         <div class="srow">
-          <h3>Download-Ziel</h3>
-          <p>
-            Standard: öffentlich in <span class="val">Movies/vindex</span> (sichtbar in Galerie/
-            Dateimanager). Wähle einen eigenen Ordner, damit Downloads privat dort landen.
+          <h3 data-i18n="set.dltarget">Download-Ziel</h3>
+          <p data-i18n="set.dltarget.p">
+            Standard: öffentlich in Movies/vindex (sichtbar in Galerie/Dateimanager). Wähle einen
+            eigenen Ordner, damit Downloads privat dort landen.
           </p>
-          <p>Aktuell: <span class="val" id="safval">Movies/vindex (öffentlich)</span></p>
+          <p><span data-i18n="set.current">Aktuell:</span> <span class="val" id="safval">Movies/vindex (öffentlich)</span></p>
           <div class="sbtns">
-            <button class="primary" id="safpick">Ordner wählen</button>
-            <button id="safclear" hidden>Auf öffentlich zurücksetzen</button>
+            <button class="primary" id="safpick" data-i18n="saf.pick">Ordner wählen</button>
+            <button id="safclear" hidden data-i18n="saf.reset">Auf öffentlich zurücksetzen</button>
           </div>
         </div>
         <div class="srow">
-          <h3>Katalog-Index</h3>
-          <p>
+          <h3 data-i18n="set.index">Katalog-Index</h3>
+          <p data-i18n="set.index.p">
             Schneller, offline-fähiger Katalog mit Filtern (Genre, Jahr, Sprache, Status,
             Bewertung) — ein täglich aktualisierter Schnappschuss der Portale (~88&nbsp;MB).
             Ohne Index läuft das Browsen live und ohne diese Filter.
           </p>
-          <p>Aktuell: <span class="val" id="idxval">wird geprüft …</span></p>
+          <p><span data-i18n="set.current">Aktuell:</span> <span class="val" id="idxval">wird geprüft …</span></p>
           <div class="sbtns">
-            <button class="primary" id="idxupdate">Index laden / aktualisieren</button>
+            <button class="primary" id="idxupdate" data-i18n="idx.update">Index laden / aktualisieren</button>
           </div>
         </div>
         <div class="srow">
-          <h3>Netzwerk &amp; Datenschutz</h3>
-          <p>
+          <h3 data-i18n="set.net">Netzwerk &amp; Datenschutz</h3>
+          <p data-i18n="set.net.p">
             Alle Portal-Abrufe laufen fest über DNS 1.1.1.1 (umgeht ISP-Sperren, kein
             System-DNS-Leak). Keine Accounts, keine Telemetrie — alles bleibt auf dem Gerät.
           </p>
-          <p>DNS: <span class="val" id="netdns">—</span></p>
-          <p>Anti-Bot: <span class="val" id="netimp">—</span></p>
-          <p>Stufe 3 (WebView): <span class="val" id="netstage3">—</span></p>
+          <p><span data-i18n="net.dns">DNS:</span> <span class="val" id="netdns">—</span></p>
+          <p><span data-i18n="net.antibot">Anti-Bot:</span> <span class="val" id="netimp">—</span></p>
+          <p><span data-i18n="net.stage3">Stufe 3 (WebView):</span> <span class="val" id="netstage3">—</span></p>
           <div class="sbtns">
             <button id="wifionly">Nur über WLAN laden: aus</button>
             <button id="batterysave">Nicht bei &lt;20% Akku: aus</button>
@@ -379,61 +379,69 @@
             <button id="incognito">Inkognito: aus</button>
             <button id="bgaudio">Hintergrund-Audio: aus</button>
           </div>
-          <p style="margin-top:10px">Streaming-Qualität (kappt bei adaptivem HLS die Auflösung):</p>
-          <select id="quality" aria-label="Streaming-Qualität">
-            <option value="0">Auto (beste)</option>
-            <option value="1080">1080p</option>
-            <option value="720">720p</option>
-            <option value="480">480p (Datensparen)</option>
+          <p style="margin-top:10px" data-i18n="set.quality">Streaming-Qualität (kappt bei adaptivem HLS die Auflösung):</p>
+          <select id="quality" aria-label="Streaming-Qualität" data-i18n-al="aria.quality">
+            <option value="0" data-i18n="q.auto">Auto (beste)</option>
+            <option value="1080" data-i18n="q.1080">1080p</option>
+            <option value="720" data-i18n="q.720">720p</option>
+            <option value="480" data-i18n="q.480">480p (Datensparen)</option>
           </select>
         </div>
         <div class="srow">
-          <h3>Darstellung</h3>
-          <p>Farbschema und Akzentfarbe. AMOLED spart Strom auf OLED (reines Schwarz).</p>
+          <h3 data-i18n="set.display">Darstellung</h3>
+          <p data-i18n="set.display.p">Farbschema und Akzentfarbe. AMOLED spart Strom auf OLED (reines Schwarz).</p>
           <div class="sbtns" id="modes">
-            <button data-mode="dark">Dunkel</button>
-            <button data-mode="amoled">AMOLED</button>
-            <button data-mode="light">Hell</button>
+            <button data-mode="dark" data-i18n="mode.dark">Dunkel</button>
+            <button data-mode="amoled" data-i18n="mode.amoled">AMOLED</button>
+            <button data-mode="light" data-i18n="mode.light">Hell</button>
           </div>
           <div class="sbtns" id="accents"></div>
           <div class="sbtns" id="densities">
-            <button data-density="comfortable">Komfortabel</button>
-            <button data-density="compact">Kompakt</button>
+            <button data-density="comfortable" data-i18n="density.comfortable">Komfortabel</button>
+            <button data-density="compact" data-i18n="density.compact">Kompakt</button>
           </div>
         </div>
         <div class="srow">
-          <h3>Abos</h3>
-          <p>Deine Merkliste gilt als Abo. Hier manuell nach neuen Folgen suchen — bei
+          <h3 data-i18n="set.lang">Sprache</h3>
+          <p data-i18n="set.lang.p">Sprache der Oberfläche.</p>
+          <div class="sbtns" id="langs">
+            <button data-lang="de" data-i18n="lang.de">Deutsch</button>
+            <button data-lang="en" data-i18n="lang.en">English</button>
+          </div>
+        </div>
+        <div class="srow">
+          <h3 data-i18n="set.subs">Abos</h3>
+          <p data-i18n="set.subs.p">Deine Merkliste gilt als Abo. Hier manuell nach neuen Folgen suchen — bei
             Treffern kommt eine Benachrichtigung.</p>
           <div class="sbtns">
-            <button id="subcheck">Nach neuen Folgen suchen</button>
+            <button id="subcheck" data-i18n="subs.check">Nach neuen Folgen suchen</button>
           </div>
         </div>
         <div class="srow">
-          <h3>Diagnose</h3>
-          <p>Technischer Status zum Melden von Problemen — ohne persönliche Daten.</p>
+          <h3 data-i18n="set.diag">Diagnose</h3>
+          <p data-i18n="set.diag.p">Technischer Status zum Melden von Problemen — ohne persönliche Daten.</p>
           <pre class="diag" id="diag">…</pre>
           <div class="sbtns">
-            <button id="diagcopy">Kopieren</button>
+            <button id="diagcopy" data-i18n="diag.copy">Kopieren</button>
           </div>
         </div>
         <div class="srow">
-          <h3>App-Sperre</h3>
-          <p>Optionale PIN-Sperre beim Öffnen (und nach dem Zurückkehren in die App). Rein
+          <h3 data-i18n="set.lock">App-Sperre</h3>
+          <p data-i18n="set.lock.p">Optionale PIN-Sperre beim Öffnen (und nach dem Zurückkehren in die App). Rein
             lokal, nur ein Hash wird gespeichert — kein Passwort-Ersatz, aber ein Blick-Schutz.</p>
-          <p>Status: <span class="val" id="lockstate">—</span></p>
+          <p><span data-i18n="lock.statuslabel">Status:</span> <span class="val" id="lockstate">—</span></p>
           <div class="sbtns">
             <button id="locksetbtn">PIN setzen</button>
-            <button id="lockoffbtn">PIN entfernen</button>
+            <button id="lockoffbtn" data-i18n="lock.remove">PIN entfernen</button>
           </div>
         </div>
         <div class="srow">
-          <h3>Sicherung</h3>
-          <p>Merkliste, Weiterschauen-Liste und Darstellung sichern oder übertragen (JSON, lokal).</p>
-          <textarea class="diag bkbox" id="backupbox" placeholder="JSON zum Importieren hier einfügen …"></textarea>
+          <h3 data-i18n="set.backup">Sicherung</h3>
+          <p data-i18n="set.backup.p">Merkliste, Weiterschauen-Liste und Darstellung sichern oder übertragen (JSON, lokal).</p>
+          <textarea class="diag bkbox" id="backupbox" placeholder="JSON zum Importieren hier einfügen …" data-i18n-ph="backup.ph"></textarea>
           <div class="sbtns">
-            <button id="bkexport">Exportieren</button>
-            <button id="bkimport">Importieren</button>
+            <button id="bkexport" data-i18n="backup.export">Exportieren</button>
+            <button id="bkimport" data-i18n="backup.import">Importieren</button>
           </div>
         </div>
       </div>

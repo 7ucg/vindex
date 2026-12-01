@@ -4,6 +4,435 @@
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const PORTALS = { aniworld: "aniworld.to", serienstream: "serienstream.to", filmo: "filmo.to" };
 
+// ---- i18n (DE/EN) -----------------------------------------------------------
+// Rein lokal, ohne Build-Schritt: ein Wörterbuch + t(key, params). Statische Texte
+// in index.html tragen data-i18n / data-i18n-ph (placeholder) / data-i18n-al (aria-label);
+// dynamische Texte in diesem Skript laufen über t(). Deutsch ist Standard und Fallback.
+const LANG_KEY = "vindex:lang";
+function curLangCode() {
+  try {
+    return localStorage.getItem(LANG_KEY) === "en" ? "en" : "de";
+  } catch {
+    return "de";
+  }
+}
+const I18N = {
+  de: {
+    // Navigation
+    "nav.home": "Weiter",
+    "nav.offline": "Offline",
+    // Suche / Kopf
+    "search.ph": "Suchen …",
+    "settings.open": "Einstellungen",
+    "ptr.pull": "Ziehen zum Aktualisieren",
+    "ptr.release": "Loslassen zum Aktualisieren",
+    "ptr.loading": "Aktualisiere …",
+    "status.loading": "Lade …",
+    // Filter
+    "sort.az": "A–Z",
+    "sort.za": "Z–A",
+    "sort.rating": "Bewertung",
+    "sort.popular": "Beliebt",
+    "sort.newest": "Neueste",
+    "sort.yeardown": "Jahr ↓",
+    "sort.yearup": "Jahr ↑",
+    "filter.alllang": "Alle Sprachen",
+    "filter.anystatus": "Jeder Status",
+    "status.running": "Laufend",
+    "status.done": "Abgeschlossen",
+    "filter.alltitles": "Alle Titel",
+    "filter.inlibrary": "In Bibliothek",
+    "aria.sort": "Sortierung",
+    "aria.genre": "Genre",
+    "aria.year": "Jahr",
+    "aria.lang": "Sprache",
+    "aria.status": "Status",
+    "aria.library": "Bibliothek",
+    // Detail-Overlay
+    "aria.back": "Zurück",
+    "aria.collection": "Sammlung",
+    "aria.watchlist": "Merken",
+    "coll.new.ph": "Neue Sammlung …",
+    "coll.create": "Anlegen",
+    // Einstellungen
+    "set.title": "Einstellungen",
+    "set.dltarget": "Download-Ziel",
+    "set.dltarget.p":
+      "Standard: öffentlich in Movies/vindex (sichtbar in Galerie/Dateimanager). Wähle einen eigenen Ordner, damit Downloads privat dort landen.",
+    "set.current": "Aktuell:",
+    "saf.public": "Movies/vindex (öffentlich)",
+    "saf.pick": "Ordner wählen",
+    "saf.reset": "Auf öffentlich zurücksetzen",
+    "set.index": "Katalog-Index",
+    "set.index.p":
+      "Schneller, offline-fähiger Katalog mit Filtern (Genre, Jahr, Sprache, Status, Bewertung) — ein täglich aktualisierter Schnappschuss der Portale (~88 MB). Ohne Index läuft das Browsen live und ohne diese Filter.",
+    "idx.checking": "wird geprüft …",
+    "idx.update": "Index laden / aktualisieren",
+    "set.net": "Netzwerk & Datenschutz",
+    "set.net.p":
+      "Alle Portal-Abrufe laufen fest über DNS 1.1.1.1 (umgeht ISP-Sperren, kein System-DNS-Leak). Keine Accounts, keine Telemetrie — alles bleibt auf dem Gerät.",
+    "net.dns": "DNS:",
+    "net.antibot": "Anti-Bot:",
+    "net.stage3": "Stufe 3 (WebView):",
+    "set.quality": "Streaming-Qualität (kappt bei adaptivem HLS die Auflösung):",
+    "q.auto": "Auto (beste)",
+    "q.1080": "1080p",
+    "q.720": "720p",
+    "q.480": "480p (Datensparen)",
+    "set.display": "Darstellung",
+    "set.display.p": "Farbschema und Akzentfarbe. AMOLED spart Strom auf OLED (reines Schwarz).",
+    "mode.dark": "Dunkel",
+    "mode.amoled": "AMOLED",
+    "mode.light": "Hell",
+    "density.comfortable": "Komfortabel",
+    "density.compact": "Kompakt",
+    "set.lang": "Sprache",
+    "set.lang.p": "Sprache der Oberfläche.",
+    "lang.de": "Deutsch",
+    "lang.en": "English",
+    "set.subs": "Abos",
+    "set.subs.p":
+      "Deine Merkliste gilt als Abo. Hier manuell nach neuen Folgen suchen — bei Treffern kommt eine Benachrichtigung.",
+    "subs.check": "Nach neuen Folgen suchen",
+    "set.diag": "Diagnose",
+    "set.diag.p": "Technischer Status zum Melden von Problemen — ohne persönliche Daten.",
+    "diag.copy": "Kopieren",
+    "diag.copied": "Kopiert ✓",
+    "diag.marked": "markiert",
+    "set.lock": "App-Sperre",
+    "set.lock.p":
+      "Optionale PIN-Sperre beim Öffnen (und nach dem Zurückkehren in die App). Rein lokal, nur ein Hash wird gespeichert — kein Passwort-Ersatz, aber ein Blick-Schutz.",
+    "lock.statuslabel": "Status:",
+    "lock.set": "PIN setzen",
+    "lock.change": "PIN ändern",
+    "lock.remove": "PIN entfernen",
+    "set.backup": "Sicherung",
+    "set.backup.p":
+      "Merkliste, Weiterschauen-Liste und Darstellung sichern oder übertragen (JSON, lokal).",
+    "backup.ph": "JSON zum Importieren hier einfügen …",
+    "backup.export": "Exportieren",
+    "backup.import": "Importieren",
+    // Toggles (Label-Teil; „: an/aus" hängt refresh dran)
+    "tgl.wifionly": "Nur über WLAN laden",
+    "tgl.batterysave": "Nicht bei <20% Akku",
+    "tgl.parallel": "Gleichzeitige Downloads",
+    "tgl.dlrate": "Download-Tempo",
+    "tgl.incognito": "Inkognito",
+    "tgl.bgaudio": "Hintergrund-Audio",
+    "on": "an",
+    "off": "aus",
+    "val.unlimited": "unbegrenzt",
+    // Status-/Lauftexte
+    "msg.loadingportal": "Lade {portal} …",
+    "msg.error": "Fehler: {e}",
+    "msg.notreffer": "Keine Treffer.",
+    "msg.searching": "Suche …",
+    "msg.loadinglib": "Lade Bibliothek …",
+    "msg.nodownloads": "Noch keine Downloads.",
+    "msg.emptyhome": "Noch nichts hier. Spiel eine Folge an oder merke dir Titel mit ☆.",
+    "msg.cantplay": "Konnte nicht abspielen: {e}",
+    "msg.hosterfail": "Hoster laden fehlgeschlagen: {e}",
+    "msg.nohoster": "Keine Hoster gefunden.",
+    "msg.pickhoster": "Hoster wählen",
+    "msg.loadingeps": "Lade Folgen …",
+    "msg.noeps": "Keine Folgen.",
+    "msg.loadingseasons": "Lade Staffeln …",
+    "msg.noseasons": "Keine Staffeln.",
+    "msg.dlfail": "Download fehlgeschlagen: {e}",
+    "season.films": "Filme",
+    "season.n": "Staffel {n}",
+    "season.film": "Film",
+    "ep.allfilms": "⬇ Alle Filme",
+    "ep.wholeseason": "⬇ Ganze Staffel",
+    "ep.loadselection": "⬇ Auswahl laden ({n})",
+    "ep.select": "☑ Auswählen",
+    "common.cancel": "Abbrechen",
+    "lang.autochip": "Auto",
+    // Home-Abschnitte
+    "home.continue": "Weiterschauen",
+    "home.watchlist": "Merkliste",
+    "home.marked": "gemerkt",
+    "home.seen": "gesehen",
+    "home.offline": "Offline",
+    "badge.new": "neu",
+    "home.from": "ab {time}",
+    // Bibliothek
+    "lib.count.one": "{n} Download · {size}",
+    "lib.count.other": "{n} Downloads · {size}",
+    "gate.wifi": "WLAN",
+    "gate.battery": "Akku",
+    "rename.title": "Umbenennen",
+    "aria.remove": "Entfernen",
+    "aria.rename": "Umbenennen",
+    "aria.delete": "Löschen",
+    "aria.accent": "Akzentfarbe {c}",
+    "aria.quality": "Streaming-Qualität",
+    "aria.pin": "PIN",
+    // Weitere Filter-/Karten-/Home-Texte
+    "filter.allyears": "Alle Jahre",
+    "filter.allgenres": "Alle Genres",
+    "card.search": "Suche",
+    "home.recent": "Zuletzt gesehen",
+    "home.newat": "Neu bei {portal}",
+    "saf.private": "{name} (privat)",
+    "diag.dltarget": "Download-Ziel: {v}",
+    "diag.dlcustom": "eigener Ordner (privat)",
+    "diag.dlpublic": "Movies/vindex (öffentlich)",
+    "common.error": "Fehler",
+    // Netz-Status (dynamisch)
+    "net.forced": "{dns} (erzwungen)",
+    "net.impersonate.on": "Impersonate an",
+    "net.ready": "bereit",
+    "net.notloaded": "nicht geladen",
+    "net.dash": "—",
+    // Index-Status
+    "idx.loaded": "geladen — {n} Titel",
+    "idx.liveonly": "nicht geladen (Browsen läuft live)",
+    "idx.unknown": "unbekannt",
+    "idx.loadingsize": "Lädt … (~88 MB)",
+    "idx.updated": "Aktualisiert ✓",
+    "idx.uptodate": "Schon aktuell ✓",
+    // Sicherung / Abos (dynamisch)
+    "backup.imported": "Importiert ({n}) ✓",
+    "backup.badjson": "Ungültiges JSON",
+    "subs.found.other": "{n} mit neuen Folgen ✓",
+    "subs.none": "Keine neuen Folgen",
+    // Lock-Overlay (dynamisch)
+    "lock.newpin": "Neue PIN (4–12 Ziffern)",
+    "lock.repeatpin": "PIN wiederholen",
+    "lock.enterremove": "PIN zum Entfernen eingeben",
+    "lock.enter": "PIN eingeben",
+    "lock.next": "Weiter",
+    "lock.unlock": "Entsperren",
+    "lock.digits": "4–12 Ziffern",
+    "lock.mismatch": "PINs verschieden",
+    "lock.active": "aktiv",
+    // Diagnose-Zeilen
+    "diag.head": "vindex Android",
+    "diag.index": "Index: {ready} (ani {ani}, serien {serien}, filmo {filmo})",
+    "diag.indexq": "Index: ?",
+    "diag.net": "Netz: DNS {dns}, Impersonate {imp}, Stufe3 {st3}",
+    "diag.yes": "ja",
+    "diag.no": "nein",
+  },
+  en: {
+    "nav.home": "Up next",
+    "nav.offline": "Offline",
+    "search.ph": "Search …",
+    "settings.open": "Settings",
+    "ptr.pull": "Pull to refresh",
+    "ptr.release": "Release to refresh",
+    "ptr.loading": "Refreshing …",
+    "status.loading": "Loading …",
+    "sort.az": "A–Z",
+    "sort.za": "Z–A",
+    "sort.rating": "Rating",
+    "sort.popular": "Popular",
+    "sort.newest": "Newest",
+    "sort.yeardown": "Year ↓",
+    "sort.yearup": "Year ↑",
+    "filter.alllang": "All languages",
+    "filter.anystatus": "Any status",
+    "status.running": "Ongoing",
+    "status.done": "Completed",
+    "filter.alltitles": "All titles",
+    "filter.inlibrary": "In library",
+    "aria.sort": "Sorting",
+    "aria.genre": "Genre",
+    "aria.year": "Year",
+    "aria.lang": "Language",
+    "aria.status": "Status",
+    "aria.library": "Library",
+    "aria.back": "Back",
+    "aria.collection": "Collection",
+    "aria.watchlist": "Watchlist",
+    "coll.new.ph": "New collection …",
+    "coll.create": "Create",
+    "set.title": "Settings",
+    "set.dltarget": "Download target",
+    "set.dltarget.p":
+      "Default: public in Movies/vindex (visible in gallery/file manager). Pick your own folder to keep downloads there privately.",
+    "set.current": "Current:",
+    "saf.public": "Movies/vindex (public)",
+    "saf.pick": "Choose folder",
+    "saf.reset": "Reset to public",
+    "set.index": "Catalog index",
+    "set.index.p":
+      "A fast, offline-capable catalog with filters (genre, year, language, status, rating) — a daily-refreshed snapshot of the portals (~88 MB). Without it, browsing runs live and without these filters.",
+    "idx.checking": "checking …",
+    "idx.update": "Download / update index",
+    "set.net": "Network & privacy",
+    "set.net.p":
+      "All portal requests go through DNS 1.1.1.1 (bypasses ISP blocks, no system-DNS leak). No accounts, no telemetry — everything stays on the device.",
+    "net.dns": "DNS:",
+    "net.antibot": "Anti-bot:",
+    "net.stage3": "Stage 3 (WebView):",
+    "set.quality": "Streaming quality (caps the resolution on adaptive HLS):",
+    "q.auto": "Auto (best)",
+    "q.1080": "1080p",
+    "q.720": "720p",
+    "q.480": "480p (data saver)",
+    "set.display": "Appearance",
+    "set.display.p": "Color scheme and accent color. AMOLED saves power on OLED (pure black).",
+    "mode.dark": "Dark",
+    "mode.amoled": "AMOLED",
+    "mode.light": "Light",
+    "density.comfortable": "Comfortable",
+    "density.compact": "Compact",
+    "set.lang": "Language",
+    "set.lang.p": "Interface language.",
+    "lang.de": "Deutsch",
+    "lang.en": "English",
+    "set.subs": "Subscriptions",
+    "set.subs.p":
+      "Your watchlist counts as a subscription. Check manually for new episodes here — you get a notification on a hit.",
+    "subs.check": "Check for new episodes",
+    "set.diag": "Diagnostics",
+    "set.diag.p": "Technical status for reporting problems — without personal data.",
+    "diag.copy": "Copy",
+    "diag.copied": "Copied ✓",
+    "diag.marked": "selected",
+    "set.lock": "App lock",
+    "set.lock.p":
+      "Optional PIN lock on opening (and after returning to the app). Local only, just a hash is stored — no password replacement, but a glance guard.",
+    "lock.statuslabel": "Status:",
+    "lock.set": "Set PIN",
+    "lock.change": "Change PIN",
+    "lock.remove": "Remove PIN",
+    "set.backup": "Backup",
+    "set.backup.p": "Back up or transfer watchlist, continue-watching list and appearance (JSON, local).",
+    "backup.ph": "Paste JSON to import here …",
+    "backup.export": "Export",
+    "backup.import": "Import",
+    "tgl.wifionly": "Download over Wi-Fi only",
+    "tgl.batterysave": "Not below 20% battery",
+    "tgl.parallel": "Concurrent downloads",
+    "tgl.dlrate": "Download speed",
+    "tgl.incognito": "Incognito",
+    "tgl.bgaudio": "Background audio",
+    "on": "on",
+    "off": "off",
+    "val.unlimited": "unlimited",
+    "msg.loadingportal": "Loading {portal} …",
+    "msg.error": "Error: {e}",
+    "msg.notreffer": "No results.",
+    "msg.searching": "Searching …",
+    "msg.loadinglib": "Loading library …",
+    "msg.nodownloads": "No downloads yet.",
+    "msg.emptyhome": "Nothing here yet. Play an episode or save titles with ☆.",
+    "msg.cantplay": "Could not play: {e}",
+    "msg.hosterfail": "Loading hosters failed: {e}",
+    "msg.nohoster": "No hosters found.",
+    "msg.pickhoster": "Choose hoster",
+    "msg.loadingeps": "Loading episodes …",
+    "msg.noeps": "No episodes.",
+    "msg.loadingseasons": "Loading seasons …",
+    "msg.noseasons": "No seasons.",
+    "msg.dlfail": "Download failed: {e}",
+    "season.films": "Films",
+    "season.n": "Season {n}",
+    "season.film": "Film",
+    "ep.allfilms": "⬇ All films",
+    "ep.wholeseason": "⬇ Whole season",
+    "ep.loadselection": "⬇ Download selection ({n})",
+    "ep.select": "☑ Select",
+    "common.cancel": "Cancel",
+    "lang.autochip": "Auto",
+    "home.continue": "Continue watching",
+    "home.watchlist": "Watchlist",
+    "home.marked": "saved",
+    "home.seen": "watched",
+    "home.offline": "Offline",
+    "badge.new": "new",
+    "home.from": "from {time}",
+    "lib.count.one": "{n} download · {size}",
+    "lib.count.other": "{n} downloads · {size}",
+    "gate.wifi": "Wi-Fi",
+    "gate.battery": "Battery",
+    "rename.title": "Rename",
+    "aria.remove": "Remove",
+    "aria.rename": "Rename",
+    "aria.delete": "Delete",
+    "aria.accent": "Accent color {c}",
+    "aria.quality": "Streaming quality",
+    "aria.pin": "PIN",
+    "filter.allyears": "All years",
+    "filter.allgenres": "All genres",
+    "card.search": "Search",
+    "home.recent": "Recently watched",
+    "home.newat": "New at {portal}",
+    "saf.private": "{name} (private)",
+    "diag.dltarget": "Download target: {v}",
+    "diag.dlcustom": "own folder (private)",
+    "diag.dlpublic": "Movies/vindex (public)",
+    "common.error": "Error",
+    "net.forced": "{dns} (forced)",
+    "net.impersonate.on": "Impersonate on",
+    "net.ready": "ready",
+    "net.notloaded": "not loaded",
+    "net.dash": "—",
+    "idx.loaded": "loaded — {n} titles",
+    "idx.liveonly": "not loaded (browsing runs live)",
+    "idx.unknown": "unknown",
+    "idx.loadingsize": "Loading … (~88 MB)",
+    "idx.updated": "Updated ✓",
+    "idx.uptodate": "Already current ✓",
+    "backup.imported": "Imported ({n}) ✓",
+    "backup.badjson": "Invalid JSON",
+    "subs.found.other": "{n} with new episodes ✓",
+    "subs.none": "No new episodes",
+    "lock.newpin": "New PIN (4–12 digits)",
+    "lock.repeatpin": "Repeat PIN",
+    "lock.enterremove": "Enter PIN to remove",
+    "lock.enter": "Enter PIN",
+    "lock.next": "Next",
+    "lock.unlock": "Unlock",
+    "lock.digits": "4–12 digits",
+    "lock.mismatch": "PINs differ",
+    "lock.active": "active",
+    "diag.head": "vindex Android",
+    "diag.index": "Index: {ready} (ani {ani}, serien {serien}, filmo {filmo})",
+    "diag.indexq": "Index: ?",
+    "diag.net": "Network: DNS {dns}, impersonate {imp}, stage3 {st3}",
+    "diag.yes": "yes",
+    "diag.no": "no",
+  },
+};
+// Übersetzt einen Schlüssel; {name}-Platzhalter werden aus params ersetzt. Fallback: DE, dann der Schlüssel selbst.
+function t(key, params) {
+  const table = I18N[curLangCode()] || I18N.de;
+  let s = table[key];
+  if (s == null) s = I18N.de[key];
+  if (s == null) s = key;
+  if (params) for (const k in params) s = s.split("{" + k + "}").join(params[k]);
+  return s;
+}
+// Pluralwahl (EN hat one/other; DE nutzt other für beides, sofern kein .one gesetzt ist).
+function tn(base, n, params) {
+  const key = n === 1 ? base + ".one" : base + ".other";
+  const table = I18N[curLangCode()] || I18N.de;
+  const chosen = table[key] != null || I18N.de[key] != null ? key : base + ".other";
+  return t(chosen, params);
+}
+// Wendet die Sprache auf alle statisch getaggten Knoten an + setzt <html lang>.
+function applyLang() {
+  const code = curLangCode();
+  try {
+    document.documentElement.lang = code;
+  } catch {
+    /* egal */
+  }
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = t(el.getAttribute("data-i18n"));
+  });
+  document.querySelectorAll("[data-i18n-ph]").forEach((el) => {
+    el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph")));
+  });
+  document.querySelectorAll("[data-i18n-al]").forEach((el) => {
+    el.setAttribute("aria-label", t(el.getAttribute("data-i18n-al")));
+  });
+}
+
 // Inkognito: nichts mitschreiben (kein Weiterschauen, keine letzten Suchen, keine Resume-
 // Position). Rein lokal; beim Abspielen wird zusätzlich episodeKey=null gesendet, dann
 // legt auch der Player keine Position/kein „zuletzt zu Ende" an.
@@ -264,7 +693,7 @@ const fLibEl = document.getElementById("flib");
 // Jahr-Dropdown einmalig füllen (1970 … aktuelles Jahr, neueste zuerst).
 (function fillYears() {
   const now = new Date().getFullYear();
-  let html = '<option value="">Alle Jahre</option>';
+  let html = `<option value="">${t("filter.allyears")}</option>`;
   for (let y = now; y >= 1970; y--) html += `<option value="${y}">${y}</option>`;
   fYearEl.innerHTML = html;
 })();
@@ -315,7 +744,7 @@ function serverSort() {
 // Genre-Optionen fürs aktuelle Portal setzen, Status-Select nur bei aniworld zeigen
 // (nur dort steht ein belegter Serienstatus im Index), restliche Filter zurücksetzen.
 function resetFiltersFor(p) {
-  let html = '<option value="">Alle Genres</option>';
+  let html = `<option value="">${t("filter.allgenres")}</option>`;
   for (const [slug, label] of GENRES[p] || []) html += `<option value="${slug}">${label}</option>`;
   fGenreEl.innerHTML = html;
   fSortEl.value = "az";
@@ -330,7 +759,7 @@ function resetFiltersFor(p) {
 // Aktuelle Filter anwenden: discover aufrufen, Basisliste merken, mit Client-Sort rendern.
 async function applyFilters() {
   markActive();
-  setStatus(`Lade ${PORTALS[portal]} …`);
+  setStatus(t('msg.loadingportal', {portal: PORTALS[portal]}));
   try {
     baseHits = await invoke("discover", {
       portal,
@@ -342,7 +771,7 @@ async function applyFilters() {
     });
     render(clientSorted(baseHits), PORTALS[portal]);
   } catch (e) {
-    setStatus("Fehler: " + e);
+    setStatus(t('msg.error', {e}));
   }
 }
 
@@ -555,7 +984,7 @@ function render(hits, label) {
   gridEl.style.height = "";
   gridEl.replaceChildren();
   if (!allHits.length) {
-    setStatus("Keine Treffer.");
+    setStatus(t('msg.notreffer'));
     azrailEl.hidden = true;
     return;
   }
@@ -612,11 +1041,11 @@ async function doSearch(kw) {
   recentsEl.hidden = true;
   filtersEl.hidden = true;
   azrailEl.hidden = true;
-  setStatus("Suche …");
+  setStatus(t('msg.searching'));
   try {
-    render(await invoke("search", { keyword: kw.trim() }), "Suche");
+    render(await invoke("search", { keyword: kw.trim() }), t("card.search"));
   } catch (e) {
-    setStatus("Fehler: " + e);
+    setStatus(t('msg.error', {e}));
   }
 }
 
@@ -650,12 +1079,12 @@ let curSelBtn = null;
 
 function updateSelBar() {
   if (!curAllBtn || !curSelBtn) return;
-  const seasonLabel = curSeason === 0 ? "⬇ Alle Filme" : "⬇ Ganze Staffel";
+  const seasonLabel = curSeason === 0 ? t('ep.allfilms') : t('ep.wholeseason');
   if (selectMode) {
-    curSelBtn.textContent = "Abbrechen";
-    curAllBtn.textContent = selected.size ? `⬇ Auswahl laden (${selected.size})` : seasonLabel;
+    curSelBtn.textContent = t('common.cancel');
+    curAllBtn.textContent = selected.size ? t('ep.loadselection', {n: selected.size}) : seasonLabel;
   } else {
-    curSelBtn.textContent = "☑ Auswählen";
+    curSelBtn.textContent = t('ep.select');
     curAllBtn.textContent = seasonLabel;
   }
 }
@@ -697,7 +1126,7 @@ function onAllBtn() {
 async function loadEpisodes(season, btn) {
   [...dseasonsEl.children].forEach((b) => b.classList.toggle("on", b === btn));
   depsEl.replaceChildren();
-  depsEl.textContent = "Lade Folgen …";
+  depsEl.textContent = t('msg.loadingeps');
   curRows = [];
   selectMode = false;
   selected.clear();
@@ -706,7 +1135,7 @@ async function loadEpisodes(season, btn) {
     const eps = await invoke("episodes", { url: curUrl, season });
     depsEl.replaceChildren();
     if (!eps.length) {
-      depsEl.textContent = "Keine Folgen.";
+      depsEl.textContent = t('msg.noeps');
       return;
     }
     // Steuerleiste: ganze Staffel / Auswahl laden.
@@ -728,7 +1157,7 @@ async function loadEpisodes(season, btn) {
       row.className = "ep";
       const n = document.createElement("div");
       n.className = "n";
-      n.textContent = e.season === 0 ? "Film" : `S${pad(e.season)}E${pad(e.episode)}`;
+      n.textContent = e.season === 0 ? t('season.film') : `S${pad(e.season)}E${pad(e.episode)}`;
       const et = document.createElement("div");
       et.className = "et";
       et.textContent = e.title || "";
@@ -791,7 +1220,7 @@ async function loadEpisodes(season, btn) {
       })
       .catch(() => {});
   } catch (err) {
-    depsEl.textContent = "Fehler: " + err;
+    depsEl.textContent = t('msg.error', {e: err});
   }
 }
 
@@ -873,9 +1302,9 @@ async function runOne({ e, btn }) {
     }
     if (metered) {
       btn.classList.remove("on");
-      btn.textContent = "WLAN";
+      btn.textContent = t('gate.wifi');
       setTimeout(() => {
-        if (btn.textContent === "WLAN") btn.textContent = "⬇";
+        if (btn.textContent === t('gate.wifi')) btn.textContent = "⬇";
       }, 4000);
       return;
     }
@@ -890,9 +1319,9 @@ async function runOne({ e, btn }) {
     }
     if (low) {
       btn.classList.remove("on");
-      btn.textContent = "Akku";
+      btn.textContent = t('gate.battery');
       setTimeout(() => {
-        if (btn.textContent === "Akku") btn.textContent = "⬇";
+        if (btn.textContent === t('gate.battery')) btn.textContent = "⬇";
       }, 4000);
       return;
     }
@@ -916,7 +1345,7 @@ async function runOne({ e, btn }) {
     btn.textContent = "✓";
   } catch (err) {
     btn.textContent = "✕";
-    ddescEl.textContent = "Download fehlgeschlagen: " + err;
+    ddescEl.textContent = t('msg.dlfail', {e: err});
   } finally {
     dlButtons.delete(id);
     delete btn.dataset.dlrun;
@@ -962,7 +1391,7 @@ async function playEpisode(e, badge) {
     setTimeout(() => (badge.textContent = label), 1500);
   } catch (err) {
     badge.textContent = "✕";
-    ddescEl.textContent = "Konnte nicht abspielen: " + err;
+    ddescEl.textContent = t('msg.cantplay', {e: err});
     setTimeout(() => (badge.textContent = label), 2500);
   } finally {
     playing = false;
@@ -1002,15 +1431,15 @@ async function openHosterPicker(e, badge) {
     list = await invoke("episode_hosters", { url: e.url, lang: curLang });
   } catch (err) {
     badge.textContent = "✕";
-    ddescEl.textContent = "Hoster laden fehlgeschlagen: " + err;
+    ddescEl.textContent = t('msg.hosterfail', {e: err});
     setTimeout(() => (badge.textContent = label), 2500);
     return;
   }
   badge.textContent = label;
   if (!list || !list.length) {
-    ddescEl.textContent = "Keine Hoster gefunden.";
+    ddescEl.textContent = t('msg.nohoster');
     setTimeout(() => {
-      if (ddescEl.textContent === "Keine Hoster gefunden.") ddescEl.textContent = "";
+      if (ddescEl.textContent === t('msg.nohoster')) ddescEl.textContent = "";
     }, 2500);
     return;
   }
@@ -1030,7 +1459,7 @@ function showHosterMenu(list, e, badge, label) {
   menu.className = "hostmenu";
   const h = document.createElement("div");
   h.className = "hosttitle";
-  h.textContent = "Hoster wählen";
+  h.textContent = t('msg.pickhoster');
   menu.append(h);
   for (const o of list) {
     const b = document.createElement("button");
@@ -1046,7 +1475,7 @@ function showHosterMenu(list, e, badge, label) {
         await playResolved(r, e, badge, label);
       } catch (err) {
         badge.textContent = "✕";
-        ddescEl.textContent = "Konnte nicht abspielen: " + err;
+        ddescEl.textContent = t('msg.cantplay', {e: err});
         setTimeout(() => (badge.textContent = label), 2500);
       } finally {
         playing = false;
@@ -1098,7 +1527,7 @@ async function openDetail(url, title) {
         });
         return b;
       };
-      dlangsEl.append(mk("Auto", null));
+      dlangsEl.append(mk(t('lang.autochip'), null));
       for (const l of langs) dlangsEl.append(mk(l, l));
     })
     .catch(() => {});
@@ -1117,23 +1546,23 @@ async function openDetail(url, title) {
     })
     .catch(() => {});
   // Staffeln laden, erste Staffel direkt öffnen.
-  depsEl.textContent = "Lade Staffeln …";
+  depsEl.textContent = t('msg.loadingseasons');
   try {
     const secs = await invoke("seasons", { url });
     depsEl.replaceChildren();
     if (!secs.length) {
-      depsEl.textContent = "Keine Staffeln.";
+      depsEl.textContent = t('msg.noseasons');
       return;
     }
     secs.forEach((sec, i) => {
       const b = document.createElement("button");
-      b.textContent = sec === 0 ? "Filme" : "Staffel " + sec;
+      b.textContent = sec === 0 ? t('season.films') : t('season.n', {n: sec});
       b.addEventListener("click", () => loadEpisodes(sec, b));
       dseasonsEl.append(b);
       if (i === 0) loadEpisodes(sec, b);
     });
   } catch (err) {
-    depsEl.textContent = "Fehler: " + err;
+    depsEl.textContent = t('msg.error', {e: err});
   }
 }
 
@@ -1186,7 +1615,7 @@ function rmBtn(kind, key) {
   const b = document.createElement("button");
   b.className = "rm";
   b.textContent = "✕";
-  b.setAttribute("aria-label", "Entfernen");
+  b.setAttribute("aria-label", t('aria.remove'));
   b.addEventListener("click", async (ev) => {
     ev.stopPropagation();
     await removeHomeEntry(kind, key);
@@ -1219,7 +1648,7 @@ async function checkNewEpisodes() {
     if (typeof prev === "number" && count > prev && !card.querySelector(".new")) {
       const n = document.createElement("div");
       n.className = "new";
-      n.textContent = "neu";
+      n.textContent = t('badge.new');
       card.append(n);
     }
     if (epc[url] !== count) {
@@ -1250,7 +1679,7 @@ async function loadHome(btn) {
   gridEl.classList.remove("virt");
   gridEl.style.height = "";
   gridEl.replaceChildren();
-  setStatus("Lade …");
+  setStatus(t('status.loading'));
   let resume = [];
   try {
     resume = JSON.parse((await invoke("resume_list")) || "[]");
@@ -1274,7 +1703,7 @@ async function loadHome(btn) {
   const frag = document.createDocumentFragment();
   // Weiterschauen
   if (cont.length) {
-    frag.append(sec("Weiterschauen"));
+    frag.append(sec(t('home.continue')));
     for (const it of cont) {
       const meta = it.meta;
       const tUrl = (meta && meta.titleUrl) || deriveTitleUrl(it.url);
@@ -1290,7 +1719,7 @@ async function loadHome(btn) {
       const s = document.createElement("div");
       s.className = "s";
       const lbl = meta && meta.label ? meta.label + " · " : "";
-      s.textContent = `${lbl}ab ${fmtTime(it.pos)}`;
+      s.textContent = lbl + t('home.from', {time: fmtTime(it.pos)});
       card.append(t, s, rmBtn("cont", it.url));
       card.addEventListener("click", () => {
         const e = { url: it.url, season: (meta && meta.season) || 0, episode: (meta && meta.episode) || 0 };
@@ -1301,7 +1730,7 @@ async function loadHome(btn) {
   }
   // Merkliste
   if (wl.length) {
-    frag.append(sec("Merkliste"));
+    frag.append(sec(t('home.watchlist')));
     for (const it of wl) {
       const card = document.createElement("div");
       card.className = "card";
@@ -1314,7 +1743,7 @@ async function loadHome(btn) {
       t.textContent = it.title || prettySlug(it.titleUrl || "");
       const s = document.createElement("div");
       s.className = "s";
-      s.textContent = it.portal || "gemerkt";
+      s.textContent = it.portal || t('home.marked');
       card.dataset.tu = it.titleUrl || "";
       card.append(t, s, rmBtn("wl", it.titleUrl));
       card.addEventListener("click", () => openDetail(it.titleUrl, it.title || prettySlug(it.titleUrl || "")));
@@ -1341,7 +1770,7 @@ async function loadHome(btn) {
   }
   const hist = [...histMap.values()].sort((a, b) => b.ts - a.ts).slice(0, 12);
   if (hist.length) {
-    frag.append(sec("Zuletzt gesehen"));
+    frag.append(sec(t("home.recent")));
     for (const it of hist) {
       const card = document.createElement("div");
       card.className = "card";
@@ -1354,7 +1783,7 @@ async function loadHome(btn) {
       t.textContent = it.title;
       const s = document.createElement("div");
       s.className = "s";
-      s.textContent = it.portal || "gesehen";
+      s.textContent = it.portal || t('home.seen');
       card.append(t, s, rmBtn("hist", it.titleUrl));
       card.addEventListener("click", () => openDetail(it.titleUrl, it.title));
       frag.append(card);
@@ -1387,7 +1816,7 @@ async function loadHome(btn) {
     gridEl.append(frag);
     setStatus("");
   } else {
-    setStatus("Lade …");
+    setStatus(t('status.loading'));
   }
   // Merkliste auf neue Folgen prüfen (index-basiert, nebenläufig).
   if (wl.length) checkNewEpisodes();
@@ -1398,7 +1827,7 @@ async function loadHome(btn) {
   } catch (_) {
     /* Default */
   }
-  const emptyHint = "Noch nichts hier. Spiel eine Folge an oder merke dir Titel mit ☆.";
+  const emptyHint = t('msg.emptyhome');
   try {
     const neu = await invoke("discover", { portal: lp, sort: "newest" });
     // Inzwischen weggewechselt? Dann nichts anhängen.
@@ -1406,7 +1835,7 @@ async function loadHome(btn) {
     const list = (neu || []).slice(0, 12);
     if (list.length) {
       const f2 = document.createDocumentFragment();
-      f2.append(sec(`Neu bei ${PORTALS[lp] || lp}`));
+      f2.append(sec(t("home.newat", { portal: PORTALS[lp] || lp })));
       for (const h of list) {
         const title = cleanTitle(h.title);
         const card = document.createElement("div");
@@ -1451,10 +1880,10 @@ function promptName(title, current) {
       "width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-size:15px;margin-bottom:10px";
     const ok = document.createElement("button");
     ok.className = "hostitem";
-    ok.textContent = "Umbenennen";
+    ok.textContent = t('rename.title');
     const cancel = document.createElement("button");
     cancel.className = "hostitem";
-    cancel.textContent = "Abbrechen";
+    cancel.textContent = t('common.cancel');
     cancel.style.marginBottom = "0";
     const done = (v) => {
       back.remove();
@@ -1481,7 +1910,7 @@ async function loadLibrary(btn) {
   qEl.value = "";
   filtersEl.hidden = true;
   azrailEl.hidden = true;
-  setStatus("Lade Bibliothek …");
+  setStatus(t('msg.loadinglib'));
   try {
     const items = JSON.parse((await invoke("downloads")) || "[]");
     // Bibliothek ist klein → normales CSS-Grid, keine Virtualisierung.
@@ -1491,7 +1920,7 @@ async function loadLibrary(btn) {
     gridEl.style.height = "";
     gridEl.replaceChildren();
     if (!items.length) {
-      setStatus("Noch keine Downloads.");
+      setStatus(t('msg.nodownloads'));
       return;
     }
     const frag = document.createDocumentFragment();
@@ -1503,17 +1932,17 @@ async function loadLibrary(btn) {
       t.textContent = it.name;
       const s = document.createElement("div");
       s.className = "s";
-      s.textContent = "Offline";
+      s.textContent = t('home.offline');
       const rn = document.createElement("button");
       rn.className = "rn";
       rn.textContent = "✎";
-      rn.setAttribute("aria-label", "Umbenennen");
+      rn.setAttribute("aria-label", t('aria.rename'));
       rn.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         const dot = it.name.lastIndexOf(".");
         const ext = dot > 0 ? it.name.slice(dot) : "";
         const base = dot > 0 ? it.name.slice(0, dot) : it.name;
-        const v = await promptName("Umbenennen", base);
+        const v = await promptName(t('rename.title'), base);
         if (v == null || !v.trim()) return;
         let nn = v.trim();
         if (ext && !nn.toLowerCase().endsWith(ext.toLowerCase())) nn += ext;
@@ -1527,7 +1956,7 @@ async function loadLibrary(btn) {
       const x = document.createElement("button");
       x.className = "rm";
       x.textContent = "✕";
-      x.setAttribute("aria-label", "Löschen");
+      x.setAttribute("aria-label", t('aria.delete'));
       x.addEventListener("click", async (ev) => {
         ev.stopPropagation();
         // Genau diese eine Datei löschen (vollständige URI).
@@ -1547,12 +1976,12 @@ async function loadLibrary(btn) {
     const info = document.createElement("div");
     info.className = "s";
     info.style.cssText = "grid-column:1/-1;color:var(--muted);padding:2px 4px 8px";
-    info.textContent = `${items.length} ${items.length === 1 ? "Download" : "Downloads"} · ${fmtBytes(totalBytes)}`;
+    info.textContent = tn('lib.count', items.length, {n: items.length, size: fmtBytes(totalBytes)});
     gridEl.append(info);
     gridEl.append(frag);
     setStatus("");
   } catch (e) {
-    setStatus("Fehler: " + e);
+    setStatus(t('msg.error', {e}));
   }
 }
 async function playLocal(uri, card) {
@@ -1560,7 +1989,7 @@ async function playLocal(uri, card) {
   try {
     await invoke("play", { url: uri, referer: null, skips: null, episodeKey: playKey(uri), backgroundAudio: bgAudio() });
   } catch (e) {
-    setStatus("Konnte nicht abspielen: " + e);
+    setStatus(t('msg.cantplay', {e}));
     setTimeout(() => setStatus(""), 2500);
   } finally {
     card.style.opacity = "";
@@ -1670,10 +2099,10 @@ async function refreshSaf() {
   try {
     const name = (await invoke("saf_status")) || "";
     if (name) {
-      safValEl.textContent = name + " (privat)";
+      safValEl.textContent = t("saf.private", { name });
       safClearBtn.hidden = false;
     } else {
-      safValEl.textContent = "Movies/vindex (öffentlich)";
+      safValEl.textContent = t('saf.public');
       safClearBtn.hidden = true;
     }
   } catch (_) {
@@ -1690,27 +2119,27 @@ async function refreshIndex() {
     const s = await invoke("index_status");
     if (s && s.ready) {
       const total = (s.aniworld || 0) + (s.serienstream || 0) + (s.filmo || 0);
-      idxValEl.textContent = `geladen — ${total.toLocaleString("de-DE")} Titel`;
+      idxValEl.textContent = t('idx.loaded', {n: total.toLocaleString(curLangCode() === 'en' ? 'en-US' : 'de-DE')});
     } else {
-      idxValEl.textContent = "nicht geladen (Browsen läuft live)";
+      idxValEl.textContent = t('idx.liveonly');
     }
   } catch (_) {
-    idxValEl.textContent = "unbekannt";
+    idxValEl.textContent = t('idx.unknown');
   }
 }
 
 idxUpdateBtn.addEventListener("click", async () => {
   const prev = idxUpdateBtn.textContent;
   idxUpdateBtn.disabled = true;
-  idxUpdateBtn.textContent = "Lädt … (~88 MB)";
+  idxUpdateBtn.textContent = t('idx.loadingsize');
   try {
     const updated = await invoke("index_update");
-    idxUpdateBtn.textContent = updated ? "Aktualisiert ✓" : "Schon aktuell ✓";
+    idxUpdateBtn.textContent = updated ? t('idx.updated') : t('idx.uptodate');
     await refreshIndex();
     // Portal offen? Neu laden — jetzt index-basiert (saubere Titel, echte Filter).
     if (!filtersEl.hidden && detailEl.hidden) loadCatalog(portal);
   } catch (e) {
-    idxValEl.textContent = "Fehler: " + e;
+    idxValEl.textContent = t('msg.error', {e});
   } finally {
     setTimeout(() => {
       idxUpdateBtn.disabled = false;
@@ -1735,7 +2164,7 @@ function wifiOnly() {
 }
 const wifiBtn = document.getElementById("wifionly");
 function refreshWifiOnly() {
-  wifiBtn.textContent = "Nur über WLAN laden: " + (wifiOnly() ? "an" : "aus");
+  wifiBtn.textContent = t('tgl.wifionly') + ": " + t(wifiOnly() ? 'on' : 'off');
 }
 wifiBtn.addEventListener("click", () => {
   try {
@@ -1756,7 +2185,7 @@ function batterySave() {
 }
 const batBtn = document.getElementById("batterysave");
 function refreshBatterySave() {
-  batBtn.textContent = "Nicht bei <20% Akku: " + (batterySave() ? "an" : "aus");
+  batBtn.textContent = t('tgl.batterysave') + ": " + t(batterySave() ? 'on' : 'off');
 }
 batBtn.addEventListener("click", () => {
   try {
@@ -1770,7 +2199,7 @@ batBtn.addEventListener("click", () => {
 // „Gleichzeitige Downloads": 1→2→3→1. Steuert maxParallel(); freie Slots füllt pumpQueue sofort.
 const parBtn = document.getElementById("dlpar");
 function refreshPar() {
-  parBtn.textContent = "Gleichzeitige Downloads: " + maxParallel();
+  parBtn.textContent = t('tgl.parallel') + ": " + maxParallel();
 }
 parBtn.addEventListener("click", () => {
   try {
@@ -1790,7 +2219,7 @@ const DLRATE_STEPS = [0, 1024, 2048, 5120, 10240];
 const dlrateBtn = document.getElementById("dlrate");
 function refreshDlRate() {
   const kbps = dlRate();
-  dlrateBtn.textContent = "Download-Tempo: " + (kbps > 0 ? kbps / 1024 + " MB/s" : "unbegrenzt");
+  dlrateBtn.textContent = t('tgl.dlrate') + ": " + (kbps > 0 ? kbps / 1024 + " MB/s" : t('val.unlimited'));
 }
 dlrateBtn.addEventListener("click", () => {
   try {
@@ -1807,7 +2236,7 @@ dlrateBtn.addEventListener("click", () => {
 // „Inkognito": nichts mitschreiben (Weiterschauen/Verlauf, letzte Suchen, Resume-Position).
 const incogBtn = document.getElementById("incognito");
 function refreshIncognito() {
-  incogBtn.textContent = "Inkognito: " + (incognito() ? "an" : "aus");
+  incogBtn.textContent = t('tgl.incognito') + ": " + t(incognito() ? 'on' : 'off');
   incogBtn.classList.toggle("active", incognito());
 }
 incogBtn.addEventListener("click", () => {
@@ -1822,7 +2251,7 @@ incogBtn.addEventListener("click", () => {
 // „Hintergrund-Audio": Toggle ↔ localStorage (greift beim nächsten Abspielen).
 const bgaudioBtn = document.getElementById("bgaudio");
 function refreshBgAudio() {
-  bgaudioBtn.textContent = "Hintergrund-Audio: " + (bgAudio() ? "an" : "aus");
+  bgaudioBtn.textContent = t('tgl.bgaudio') + ": " + t(bgAudio() ? 'on' : 'off');
 }
 bgaudioBtn.addEventListener("click", () => {
   try {
@@ -1881,13 +2310,13 @@ function openLock(mode) {
   lockPin.value = "";
   lockMsg.textContent =
     mode === "set1"
-      ? "Neue PIN (4–12 Ziffern)"
+      ? t('lock.newpin')
       : mode === "set2"
-        ? "PIN wiederholen"
+        ? t('lock.repeatpin')
         : mode === "remove"
-          ? "PIN zum Entfernen eingeben"
-          : "PIN eingeben";
-  lockGo.textContent = mode === "set1" || mode === "set2" ? "Weiter" : "Entsperren";
+          ? t('lock.enterremove')
+          : t('lock.enter');
+  lockGo.textContent = mode === "set1" || mode === "set2" ? t('lock.next') : t('lock.unlock');
   if (mode === "unlock" || mode === "remove") locked = true;
   lockEl.hidden = false;
   setTimeout(() => lockPin.focus(), 60);
@@ -1932,7 +2361,7 @@ async function lockSubmit() {
   }
   if (lockMode === "set1") {
     if (!/^\d{4,12}$/.test(v)) {
-      lockErr("4–12 Ziffern");
+      lockErr(t('lock.digits'));
       return;
     }
     pinTmp = v;
@@ -1943,7 +2372,7 @@ async function lockSubmit() {
     if (v !== pinTmp) {
       pinTmp = "";
       openLock("set1");
-      lockErr("PINs verschieden");
+      lockErr(t('lock.mismatch'));
       return;
     }
     try {
@@ -1966,8 +2395,8 @@ const lockStateEl = document.getElementById("lockstate");
 const lockSetBtn = document.getElementById("locksetbtn");
 const lockOffBtn = document.getElementById("lockoffbtn");
 function refreshLockState() {
-  lockStateEl.textContent = pinSet() ? "aktiv" : "aus";
-  lockSetBtn.textContent = pinSet() ? "PIN ändern" : "PIN setzen";
+  lockStateEl.textContent = pinSet() ? t('lock.active') : t('off');
+  lockSetBtn.textContent = pinSet() ? t('lock.change') : t('lock.set');
   lockOffBtn.hidden = !pinSet();
 }
 lockSetBtn.addEventListener("click", () => openLock("set1"));
@@ -1990,18 +2419,19 @@ async function refreshNet() {
   refreshLockState();
   refreshQuality();
   refreshBgAudio();
+  refreshLang();
   const dns = document.getElementById("netdns");
   const imp = document.getElementById("netimp");
   const st3 = document.getElementById("netstage3");
   try {
     const s = await invoke("net_status");
-    dns.textContent = (s.dns || "1.1.1.1") + " (erzwungen)";
-    imp.textContent = s.impersonate ? "Impersonate an" : "aus";
-    st3.textContent = s.stage3 ? "bereit" : "nicht geladen";
+    dns.textContent = t('net.forced', {dns: s.dns || '1.1.1.1'});
+    imp.textContent = s.impersonate ? t('net.impersonate.on') : t('off');
+    st3.textContent = s.stage3 ? t('net.ready') : t('net.notloaded');
   } catch (_) {
-    dns.textContent = "1.1.1.1 (erzwungen)";
-    imp.textContent = "—";
-    st3.textContent = "—";
+    dns.textContent = t('net.forced', {dns: '1.1.1.1'});
+    imp.textContent = t('net.dash');
+    st3.textContent = t('net.dash');
   }
 }
 
@@ -2070,7 +2500,7 @@ for (const c of ACCENTS) {
   b.className = "swatch";
   b.dataset.accent = c;
   b.style.background = c;
-  b.setAttribute("aria-label", "Akzentfarbe " + c);
+  b.setAttribute("aria-label", t('aria.accent', {c}));
   b.addEventListener("click", () => {
     setTheme({ accent: c });
     refreshTheme();
@@ -2099,25 +2529,67 @@ for (const b of densitiesEl.children) {
 }
 applyTheme();
 
+// ---- Sprache (DE/EN) — mirror der Theme-Logik -------------------------------
+function setLang(code) {
+  try {
+    localStorage.setItem(LANG_KEY, code === "en" ? "en" : "de");
+  } catch {
+    /* flüchtig */
+  }
+  applyLang();
+  refreshLang();
+  // Dynamische Texte neu malen: offene Ansicht sowie Settings-Labels.
+  refreshNet();
+  repaintDynamicLang();
+}
+const langsEl = document.getElementById("langs");
+function refreshLang() {
+  const code = curLangCode();
+  if (langsEl) [...langsEl.children].forEach((b) => b.classList.toggle("on", b.dataset.lang === code));
+}
+if (langsEl) {
+  for (const b of langsEl.children) {
+    b.addEventListener("click", () => setLang(b.dataset.lang));
+  }
+}
+// Malt nach einem Sprachwechsel die gerade sichtbaren, JS-erzeugten Texte neu.
+function repaintDynamicLang() {
+  try {
+    if (!settingsEl.hidden) {
+      refreshSaf();
+      refreshIndex();
+      refreshTheme();
+      refreshLockState();
+      refreshDiag();
+    }
+    // Offene Detail-/Listen-/Home-Ansicht neu rendern, wenn vorhanden.
+    if (typeof rerenderActiveView === "function") rerenderActiveView();
+  } catch {
+    /* best effort */
+  }
+}
+applyLang();
+refreshLang();
+
 // Diagnose: redigierter Status zum Melden (keine URLs/Namen/Secrets).
 async function refreshDiag() {
   const el = document.getElementById("diag");
-  const lines = ["vindex Android"];
+  const lines = [t('diag.head')];
   try {
     const s = await invoke("index_status");
-    lines.push(`Index: ${s.ready ? "ja" : "nein"} (ani ${s.aniworld}, serien ${s.serienstream}, filmo ${s.filmo})`);
+    lines.push(t('diag.index', {ready: s.ready ? t('diag.yes') : t('diag.no'), ani: s.aniworld, serien: s.serienstream, filmo: s.filmo}));
   } catch (_) {
-    lines.push("Index: ?");
+    lines.push(t('diag.indexq'));
   }
   try {
     const n = await invoke("net_status");
-    lines.push(`Netz: DNS ${n.dns}, Impersonate ${n.impersonate ? "an" : "aus"}, Stufe3 ${n.stage3 ? "bereit" : "-"}`);
+    lines.push(t('diag.net', {dns: n.dns, imp: t(n.impersonate ? 'on' : 'off'), st3: n.stage3 ? t('net.ready') : '-'}));
   } catch (_) {
     /* egal */
   }
   try {
     const saf = await invoke("saf_status");
-    lines.push(`Download-Ziel: ${saf ? "eigener Ordner (privat)" : "Movies/vindex (öffentlich)"}`);
+    lines.push(t("diag.dltarget", { v: saf ? t("diag.dlcustom") : t("diag.dlpublic") }));
   } catch (_) {
     /* egal */
   }
@@ -2129,7 +2601,7 @@ document.getElementById("diagcopy").addEventListener("click", async () => {
   const text = document.getElementById("diag").textContent;
   try {
     await navigator.clipboard.writeText(text);
-    btn.textContent = "Kopiert ✓";
+    btn.textContent = t('diag.copied');
   } catch (_) {
     // Fallback: Text markieren, damit der Nutzer manuell kopieren kann.
     try {
@@ -2138,13 +2610,13 @@ document.getElementById("diagcopy").addEventListener("click", async () => {
       const sel = window.getSelection();
       sel.removeAllRanges();
       sel.addRange(r);
-      btn.textContent = "markiert";
+      btn.textContent = t('diag.marked');
     } catch (_e) {
       /* egal */
     }
   }
   setTimeout(() => {
-    btn.textContent = "Kopieren";
+    btn.textContent = t('diag.copy');
   }, 2500);
 });
 
@@ -2174,12 +2646,12 @@ document.getElementById("bkimport").addEventListener("click", () => {
     }
     applyTheme();
     refreshTheme();
-    btn.textContent = `Importiert (${n}) ✓`;
+    btn.textContent = t('backup.imported', {n});
   } catch (_) {
-    btn.textContent = "Ungültiges JSON";
+    btn.textContent = t('backup.badjson');
   }
   setTimeout(() => {
-    btn.textContent = "Importieren";
+    btn.textContent = t('backup.import');
   }, 2500);
 });
 
@@ -2188,13 +2660,13 @@ document.getElementById("subcheck").addEventListener("click", async () => {
   const btn = document.getElementById("subcheck");
   const prev = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "Suche …";
+  btn.textContent = t('msg.searching');
   try {
     await syncSubscriptions();
     const neu = await invoke("run_sub_check");
-    btn.textContent = neu && neu.length ? `${neu.length} mit neuen Folgen ✓` : "Keine neuen Folgen";
+    btn.textContent = neu && neu.length ? t('subs.found.other', {n: neu.length}) : t('subs.none');
   } catch (_) {
-    btn.textContent = "Fehler";
+    btn.textContent = t("common.error");
   }
   setTimeout(() => {
     btn.disabled = false;
@@ -2217,7 +2689,7 @@ document.getElementById("safpick").addEventListener("click", async () => {
   try {
     await invoke("saf_pick");
   } catch (e) {
-    safValEl.textContent = "Fehler: " + e;
+    safValEl.textContent = t('msg.error', {e});
   }
   // Der Picker ist eine eigene Activity; nach Rückkehr neu abfragen.
 });
@@ -2305,7 +2777,7 @@ window.addEventListener(
     ptrEl.hidden = false;
     ptrEl.style.transform = `translateY(${Math.min(ptrDist - 40, 8)}px)`;
     ptrEl.style.opacity = String(Math.min(ptrDist / PTR_THRESHOLD, 1));
-    ptrEl.textContent = ptrDist >= PTR_THRESHOLD ? "Loslassen zum Aktualisieren" : "Ziehen zum Aktualisieren";
+    ptrEl.textContent = ptrDist >= PTR_THRESHOLD ? t('ptr.release') : t('ptr.pull');
     e.preventDefault(); // native Overscroll unterdrücken, solange wir ziehen
   },
   { passive: false },
@@ -2322,7 +2794,7 @@ window.addEventListener("touchend", async () => {
   ptrEl.hidden = false;
   ptrEl.style.transform = "translateY(8px)";
   ptrEl.style.opacity = "1";
-  ptrEl.textContent = "Aktualisiere …";
+  ptrEl.textContent = t('ptr.loading');
   try {
     await applyFilters();
     window.ptrRefreshes++;
