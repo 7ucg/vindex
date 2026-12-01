@@ -26,6 +26,14 @@ function qualityCap() {
     return 0;
   }
 }
+// Hintergrund-Audio: Wiedergabe läuft bei Bildschirm aus / im Hintergrund weiter.
+function bgAudio() {
+  try {
+    return localStorage.getItem("vindex:bgaudio") === "1";
+  } catch {
+    return false;
+  }
+}
 
 // ---- Weiterschauen (Home) ----------------------------------------------------
 // Der Player kennt nur die Episoden-URL + Position (vindex_resume). Titel/Label/Poster-
@@ -936,6 +944,7 @@ async function playEpisode(e, badge) {
       skips: skips && skips.length ? JSON.stringify(skips) : null,
       episodeKey: playKey(e.url),
       maxHeight: qualityCap(),
+      backgroundAudio: bgAudio(),
     });
     curPlayKey = e.url;
     badge.textContent = "▶";
@@ -963,6 +972,7 @@ async function playResolved(r, e, badge, label) {
     skips: skips && skips.length ? JSON.stringify(skips) : null,
     episodeKey: playKey(e.url),
     maxHeight: qualityCap(),
+    backgroundAudio: bgAudio(),
   });
   curPlayKey = e.url;
   badge.textContent = "▶";
@@ -1537,7 +1547,7 @@ async function loadLibrary(btn) {
 async function playLocal(uri, card) {
   card.style.opacity = "0.5";
   try {
-    await invoke("play", { url: uri, referer: null, skips: null, episodeKey: playKey(uri) });
+    await invoke("play", { url: uri, referer: null, skips: null, episodeKey: playKey(uri), backgroundAudio: bgAudio() });
   } catch (e) {
     setStatus("Konnte nicht abspielen: " + e);
     setTimeout(() => setStatus(""), 2500);
@@ -1556,7 +1566,7 @@ async function checkPendingPlay() {
   try {
     const uri = (await invoke("take_pending_play")) || "";
     if (uri) {
-      await invoke("play", { url: uri, referer: null, skips: null, episodeKey: playKey(uri) });
+      await invoke("play", { url: uri, referer: null, skips: null, episodeKey: playKey(uri), backgroundAudio: bgAudio() });
     }
   } catch (_) {
     /* kein offener Play oder Abspielen fehlgeschlagen — still */
@@ -1777,6 +1787,20 @@ incogBtn.addEventListener("click", () => {
   refreshIncognito();
 });
 
+// „Hintergrund-Audio": Toggle ↔ localStorage (greift beim nächsten Abspielen).
+const bgaudioBtn = document.getElementById("bgaudio");
+function refreshBgAudio() {
+  bgaudioBtn.textContent = "Hintergrund-Audio: " + (bgAudio() ? "an" : "aus");
+}
+bgaudioBtn.addEventListener("click", () => {
+  try {
+    localStorage.setItem("vindex:bgaudio", bgAudio() ? "0" : "1");
+  } catch {
+    /* egal */
+  }
+  refreshBgAudio();
+});
+
 // Streaming-Qualität: Selector ↔ localStorage (greift beim nächsten Abspielen).
 const qualityEl = document.getElementById("quality");
 function refreshQuality() {
@@ -1932,6 +1956,7 @@ async function refreshNet() {
   refreshIncognito();
   refreshLockState();
   refreshQuality();
+  refreshBgAudio();
   const dns = document.getElementById("netdns");
   const imp = document.getElementById("netimp");
   const st3 = document.getElementById("netstage3");

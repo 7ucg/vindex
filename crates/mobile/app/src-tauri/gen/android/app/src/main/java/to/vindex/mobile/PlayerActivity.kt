@@ -67,10 +67,15 @@ class PlayerActivity : ComponentActivity() {
     private var hudRef: TextView? = null
     private var hudHide: Runnable? = null
 
+    // Hintergrund-Audio: läuft die Wiedergabe bei ausgeschaltetem Bildschirm / im Hintergrund
+    // weiter (Foreground-Service hält den Prozess) statt in onStop zu pausieren.
+    private var bgAudio = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        bgAudio = intent.getBooleanExtra("bgAudio", false)
         val url = intent.getStringExtra("url")
         if (url.isNullOrEmpty() ||
             !(url.startsWith("https://") || url.startsWith("http://") || url.startsWith("content://")) ||
@@ -174,6 +179,11 @@ class PlayerActivity : ComponentActivity() {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                 .setMaxVideoSize(Int.MAX_VALUE, maxHeight)
                 .build()
+        }
+        // Hintergrund-Audio: Foreground-Service hält den Prozess wach, damit die Wiedergabe
+        // bei Bildschirm aus / im Hintergrund weiterläuft (onStop pausiert dann nicht).
+        if (bgAudio) {
+            PlaybackService.start(this, "Läuft")
         }
         playerView.player = p
         // Folge zu Ende: Resume verwerfen, "last_ended"-Marker setzen (fürs automatische
@@ -408,8 +418,9 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         saveResume()
-        // In PiP weiterlaufen lassen; nur außerhalb pausieren.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !isInPictureInPictureMode) {
+        // In PiP ODER bei aktivem Hintergrund-Audio weiterlaufen lassen; sonst pausieren.
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (!inPip && !bgAudio) {
             player?.playWhenReady = false
         }
     }
@@ -417,6 +428,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
+        PlaybackService.stop(this)
         player?.release()
         player = null
     }
@@ -433,6 +445,7 @@ object Player {
         skips: String?,
         episodeKey: String?,
         maxHeight: Int,
+        bgAudio: Boolean,
     ) {
         val intent = Intent(context, PlayerActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -441,6 +454,7 @@ object Player {
             if (!skips.isNullOrEmpty()) putExtra("skips", skips)
             if (!episodeKey.isNullOrEmpty()) putExtra("key", episodeKey)
             if (maxHeight > 0) putExtra("maxHeight", maxHeight)
+            if (bgAudio) putExtra("bgAudio", true)
         }
         context.startActivity(intent)
     }
