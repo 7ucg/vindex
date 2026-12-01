@@ -562,6 +562,23 @@ struct DlProgress {
 /// zeigt sie darum „N Downloads" statt des zuletzt sendenden Einzeltitels.
 static DL_ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Prozessweiter, geteilter Bandbreiten-Begrenzer für ALLE Downloads zusammen.
+/// „2 MB/s" meint damit die Gesamt-Rate, nicht pro paralleler Download — das ist
+/// das, was ein Nutzer erwartet. `0` = unbegrenzt. Die Rate wird bei jedem Download
+/// aus der aktuellen Einstellung neu gesetzt (wirkt live, auch auf laufende Läufe).
+static GLOBAL_RATE: std::sync::OnceLock<std::sync::Arc<vindex_desktop::RateLimiter>> =
+    std::sync::OnceLock::new();
+
+/// Liefert den geteilten globalen Begrenzer und setzt seine Rate (kB/s → Bytes/s;
+/// `0`/`None` = unbegrenzt).
+fn global_rate(max_kbps: Option<u64>) -> std::sync::Arc<vindex_desktop::RateLimiter> {
+    let g = GLOBAL_RATE
+        .get_or_init(|| std::sync::Arc::new(vindex_desktop::RateLimiter::new(0)))
+        .clone();
+    g.set_rate(max_kbps.unwrap_or(0).saturating_mul(1024));
+    g
+}
+
 /// Macht aus einem Titel einen dateisystem-sicheren Namensteil.
 fn sanitize_name(s: &str) -> String {
     let cleaned: String = s
@@ -883,6 +900,7 @@ async fn download(
     episode: u32,
     is_film: bool,
     lang: Option<String>,
+    max_kbps: Option<u64>,
     app: tauri::AppHandle,
     backend: tauri::State<'_, Backend>,
 ) -> Result<String, String> {
@@ -890,6 +908,7 @@ async fn download(
     use tauri::{Emitter, Manager};
     use vindex_desktop::core::download::{Progress, ProgressSink};
     use vindex_desktop::core::model::Language;
+    use vindex_desktop::DownloadControl;
 
     let dir = app
         .path()
@@ -986,8 +1005,14 @@ async fn download(
     } else {
         fg_download_update(&marker, "Wird vorbereitet …", 0, 0);
     }
+    // Geteilte, globale Bandbreiten-Drossel (0/None = unbegrenzt). Alle parallelen
+    // Downloads hängen am selben Begrenzer → die Rate gilt als Gesamt-Budget.
+    let ctl = DownloadControl {
+        global_rate: Some(global_rate(max_kbps)),
+        ..Default::default()
+    };
     let result = backend
-        .download_with_progress(&url, &prefs, None, Some(&sink))
+        .download_controlled(&url, &prefs, ctl, Some(&sink))
         .await;
     let remaining = DL_ACTIVE.fetch_sub(1, DlOrd::SeqCst).saturating_sub(1);
     #[cfg(target_os = "android")]

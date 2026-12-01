@@ -826,6 +826,16 @@ function maxParallel() {
   }
 }
 
+// Download-Tempo als kB/s (0 = unbegrenzt). Gilt global über alle parallelen Downloads.
+function dlRate() {
+  try {
+    const n = parseInt(localStorage.getItem("vindex:dlrate") || "0", 10);
+    return n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
 function enqueueDownload(e, btn) {
   // Bereits erledigt, in der Queue oder gerade laufend? Nicht doppelt.
   if (
@@ -901,6 +911,7 @@ async function runOne({ e, btn }) {
       episode: e.episode,
       isFilm: e.season === 0,
       lang: curLang,
+      maxKbps: dlRate(),
     });
     btn.textContent = "✓";
   } catch (err) {
@@ -1772,6 +1783,27 @@ parBtn.addEventListener("click", () => {
   pumpQueue(); // mehr Slots → wartende Downloads sofort nachziehen
 });
 
+// „Download-Tempo": unbegrenzt → 1 → 2 → 5 → 10 MB/s → unbegrenzt (Gesamt, alle Downloads
+// zusammen). Werte als kB/s in vindex:dlrate; wirkt beim nächsten Download (und live über den
+// geteilten Begrenzer). 0 = unbegrenzt.
+const DLRATE_STEPS = [0, 1024, 2048, 5120, 10240];
+const dlrateBtn = document.getElementById("dlrate");
+function refreshDlRate() {
+  const kbps = dlRate();
+  dlrateBtn.textContent = "Download-Tempo: " + (kbps > 0 ? kbps / 1024 + " MB/s" : "unbegrenzt");
+}
+dlrateBtn.addEventListener("click", () => {
+  try {
+    const cur = dlRate();
+    const idx = DLRATE_STEPS.indexOf(cur);
+    const next = DLRATE_STEPS[(idx + 1) % DLRATE_STEPS.length];
+    localStorage.setItem("vindex:dlrate", String(next));
+  } catch {
+    /* egal */
+  }
+  refreshDlRate();
+});
+
 // „Inkognito": nichts mitschreiben (Weiterschauen/Verlauf, letzte Suchen, Resume-Position).
 const incogBtn = document.getElementById("incognito");
 function refreshIncognito() {
@@ -1953,6 +1985,7 @@ async function refreshNet() {
   refreshWifiOnly();
   refreshBatterySave();
   refreshPar();
+  refreshDlRate();
   refreshIncognito();
   refreshLockState();
   refreshQuality();
