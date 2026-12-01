@@ -34,6 +34,29 @@ object DownloadExport {
         }
     }
 
+    // Benennt GENAU EINE Datei um (vollständige content-URI, kein breiter Treffer):
+    // MediaStore per DISPLAY_NAME-Update, SAF-Dokument per renameDocument. `newName` ist der
+    // komplette Anzeigename inkl. Endung. Gibt zurück, ob etwas umbenannt wurde.
+    @JvmStatic
+    fun renameUri(context: Context, uriString: String, newName: String): Boolean {
+        if (newName.isBlank() || newName.contains('/')) return false
+        return try {
+            val uri = Uri.parse(uriString)
+            when (uri.authority) {
+                "media" -> {
+                    val v = ContentValues().apply {
+                        put(MediaStore.Video.Media.DISPLAY_NAME, newName)
+                    }
+                    context.contentResolver.update(uri, v, null, null) > 0
+                }
+                null -> false
+                else -> DocumentsContract.renameDocument(context.contentResolver, uri, newName) != null
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     // Listet die exportierten Downloads (Movies/vindex) als JSON `[{name, uri}]`.
     // Ohne READ_MEDIA_VIDEO sieht die App ihre EIGENEN MediaStore-Eintraege.
     @JvmStatic

@@ -1412,6 +1412,48 @@ async function loadHome(btn) {
   }
 }
 
+// Kleiner Namens-Dialog (prompt() ist im WebView unzuverlässig). Gibt den eingegebenen
+// Text zurück oder null bei Abbruch. Nutzt die Overlay-Styles des Hoster-Menüs.
+function promptName(title, current) {
+  return new Promise((resolve) => {
+    const back = document.createElement("div");
+    back.className = "hostback";
+    const menu = document.createElement("div");
+    menu.className = "hostmenu";
+    const h = document.createElement("div");
+    h.className = "hosttitle";
+    h.textContent = title;
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.value = current || "";
+    inp.style.cssText =
+      "width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font-size:15px;margin-bottom:10px";
+    const ok = document.createElement("button");
+    ok.className = "hostitem";
+    ok.textContent = "Umbenennen";
+    const cancel = document.createElement("button");
+    cancel.className = "hostitem";
+    cancel.textContent = "Abbrechen";
+    cancel.style.marginBottom = "0";
+    const done = (v) => {
+      back.remove();
+      resolve(v);
+    };
+    ok.addEventListener("click", () => done(inp.value.trim()));
+    cancel.addEventListener("click", () => done(null));
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") done(inp.value.trim());
+    });
+    back.addEventListener("click", (e) => {
+      if (e.target === back) done(null);
+    });
+    menu.append(h, inp, ok, cancel);
+    back.append(menu);
+    document.body.append(back);
+    setTimeout(() => inp.focus(), 60);
+  });
+}
+
 // Bibliothek: heruntergeladene Dateien (Movies/vindex) listen und offline abspielen.
 async function loadLibrary(btn) {
   navBtns.forEach((b) => b.classList.toggle("on", b === btn));
@@ -1441,6 +1483,26 @@ async function loadLibrary(btn) {
       const s = document.createElement("div");
       s.className = "s";
       s.textContent = "Offline";
+      const rn = document.createElement("button");
+      rn.className = "rn";
+      rn.textContent = "✎";
+      rn.setAttribute("aria-label", "Umbenennen");
+      rn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const dot = it.name.lastIndexOf(".");
+        const ext = dot > 0 ? it.name.slice(dot) : "";
+        const base = dot > 0 ? it.name.slice(0, dot) : it.name;
+        const v = await promptName("Umbenennen", base);
+        if (v == null || !v.trim()) return;
+        let nn = v.trim();
+        if (ext && !nn.toLowerCase().endsWith(ext.toLowerCase())) nn += ext;
+        try {
+          await invoke("rename_download", { uri: it.uri, name: nn });
+        } catch (_) {
+          /* egal */
+        }
+        loadLibrary(btn);
+      });
       const x = document.createElement("button");
       x.className = "rm";
       x.textContent = "✕";
@@ -1455,7 +1517,7 @@ async function loadLibrary(btn) {
         }
         loadLibrary(btn);
       });
-      card.append(t, s, x);
+      card.append(t, s, rn, x);
       card.addEventListener("click", () => playLocal(it.uri, card));
       frag.append(card);
     }

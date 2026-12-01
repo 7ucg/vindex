@@ -1123,6 +1123,44 @@ fn downloaded_flags(title: String, eps: Vec<EpRef>) -> Result<Vec<bool>, String>
         .collect())
 }
 
+/// Benennt GENAU EINE heruntergeladene Datei um (vollständige content-URI + neuer
+/// Anzeigename inkl. Endung). Streng validiert; der Name darf keinen Pfadseparator
+/// enthalten, damit nur umbenannt und nicht verschoben wird.
+#[tauri::command]
+fn rename_download(uri: String, name: String) -> Result<bool, String> {
+    if !uri.starts_with("content://") || uri.len() > 4096 || uri.chars().any(|c| c.is_control()) {
+        return Err("ungültige URI".into());
+    }
+    let name = name.trim();
+    if name.is_empty()
+        || name.len() > 255
+        || name.contains('/')
+        || name.contains('\\')
+        || name.chars().any(|c| c.is_control())
+    {
+        return Err("ungültiger Name".into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        Ok(matches!(
+            call_app_static(
+                "to.vindex.mobile.DownloadExport",
+                true,
+                "renameUri",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z",
+                &[&uri, name],
+                AppRet::Bool,
+            ),
+            AppOut::Bool(true)
+        ))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = name;
+        Ok(false)
+    }
+}
+
 /// Löscht GENAU EINE heruntergeladene Datei anhand ihrer vollständigen content-URI
 /// (aus dem Bibliothek-Listing). Streng validiert; nie ein breites/tabellen-weites Delete.
 #[tauri::command]
@@ -1979,6 +2017,7 @@ pub fn run() {
             downloads,
             downloaded_flags,
             delete_download,
+            rename_download,
             saf_pick,
             saf_status,
             saf_clear,
