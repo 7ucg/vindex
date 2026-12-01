@@ -83,6 +83,14 @@ class PlayerActivity : ComponentActivity() {
     private var videoUrl: String = ""
     private var videoReferer: String? = null
 
+    // Trust-Grenze für content://: NUR lokal gelieferte URIs (der content-Download selbst +
+    // die vom Nutzer per SAF gewählte Untertitel-Datei) dürfen über ContentDataSource gelesen
+    // werden. So kann eine aus einer entfernten HLS-Playlist referenzierte content://-Segment-
+    // URI keine lokalen Inhalte offenlegen. Bei lokalem Download sind umgekehrt KEINE http(s)-
+    // Nachladungen erlaubt.
+    private val allowedContentUris = mutableSetOf<String>()
+    private var localOnly = false
+
     // SAF-Auswahl für externe Untertitel (.srt/.vtt/.ass). Side-loaded in den laufenden Player.
     private val pickSub =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -106,6 +114,10 @@ class PlayerActivity : ComponentActivity() {
             ?.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it.none { c -> c.isISOControl() } }
         videoUrl = url
         videoReferer = referer
+        if (url.startsWith("content://")) {
+            allowedContentUris.add(url)
+            localOnly = true // lokaler Download → keine entfernten http(s)-Nachladungen
+        }
         parseSkips(intent.getStringExtra("skips"))
         episodeKey = intent.getStringExtra("key")?.takeIf { it.isNotEmpty() }
 
@@ -211,7 +223,9 @@ class PlayerActivity : ComponentActivity() {
         // geladene Untertitel) — file:/asset:/resource: bleiben gesperrt. Ein einzelner Factory
         // reicht jetzt für beide Schemata, damit ein content://-Untertitel neben einem
         // https-Video im Merging-Source geladen werden kann.
-        val dataSourceFactory = DataSource.Factory { HttpOrContentDataSource(this, http.createDataSource()) }
+        val dataSourceFactory = DataSource.Factory {
+            HttpOrContentDataSource(this, http.createDataSource(), allowedContentUris, localOnly)
+        }
         val p = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             // Feinere Spul-Schritte als die 5/15-s-Defaults.
@@ -470,6 +484,8 @@ class PlayerActivity : ComponentActivity() {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: Throwable) {
         }
+        // Die gewählte Untertitel-URI ist eine lokal gelieferte Quelle → für content:// freigeben.
+        allowedContentUris.add(uri.toString())
         val sub = MediaItem.SubtitleConfiguration.Builder(uri)
             .setMimeType(guessSubMime(uri))
             .setLanguage("und")
@@ -550,6 +566,8 @@ object Player {
 private class HttpOrContentDataSource(
     private val ctx: Context,
     private val http: DataSource,
+    private val allowedContentUris: Set<String>,
+    private val localOnly: Boolean,
 ) : DataSource {
     private var delegate: DataSource = http
     private val listeners = mutableListOf<TransferListener>()
@@ -560,10 +578,22 @@ private class HttpOrContentDataSource(
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        delegate = when (dataSpec.uri.scheme?.lowercase()) {
-            "http", "https" -> http
-            "content" -> ContentDataSource(ctx).also { ds -> listeners.forEach { ds.addTransferListener(it) } }
-            else -> throw IOException("Schema nicht erlaubt: ${dataSpec.uri.scheme}")
+        val uri = dataSpec.uri
+        delegate = when (uri.scheme?.lowercase()) {
+            // Bei lokalem Download KEINE entfernten Nachladungen zulassen.
+            "http", "https" -> if (localOnly) {
+                throw IOException("http(s) bei lokaler Quelle nicht erlaubt")
+            } else {
+                http
+            }
+            // content:// NUR für lokal gelieferte URIs (Download selbst / gewählter Untertitel) —
+            // eine aus einer entfernten Playlist referenzierte content-URI wird abgelehnt.
+            "content" -> if (allowedContentUris.contains(uri.toString())) {
+                ContentDataSource(ctx).also { ds -> listeners.forEach { ds.addTransferListener(it) } }
+            } else {
+                throw IOException("content:// nicht freigegeben: $uri")
+            }
+            else -> throw IOException("Schema nicht erlaubt: ${uri.scheme}")
         }
         return delegate.open(dataSpec)
     }
